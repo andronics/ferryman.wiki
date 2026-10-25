@@ -15,7 +15,10 @@ ferryman doesn't ship images or manifests; it assumes Linux, Python ≥ 3.13, FU
 From a checkout, using the lock file:
 
 ```bash
-uv venv /opt/ferryman
+# Where uv puts a Python it downloads (e.g. on Debian 12, whose 3.11 is too
+# old); outside /root, so the sandboxed coordinator unit can reach it.
+export UV_PYTHON_INSTALL_DIR=/opt/uv-python
+uv venv --python ">=3.13" /opt/ferryman
 uv export --frozen --no-dev --no-emit-project -o /tmp/ferryman-requirements.txt
 uv pip install --python /opt/ferryman/bin/python -r /tmp/ferryman-requirements.txt .
 ln -s /opt/ferryman/bin/ferryman /usr/local/bin/ferryman
@@ -63,27 +66,31 @@ journalctl -u ferryman -f
 
 Apps that read the mounts should order after it, e.g. `After=ferryman.service` plus a check that `ferryman status` shows the unit ready, or a probe of `/readyz` when `api.listen` is on.
 
-### The coordinator
+### The coordinator under systemd
 
-There's no shipped unit for it; one that works (an example, adjust paths):
+The coordinator needs no root: it reads its config and the key files and writes its `state`. `contrib/ferryman-coordinator.service` runs it as a `ferryman` system user, sandboxed (`systemd-analyze security` rates it 1.2, "OK"):
 
-```ini
-[Unit]
-Description=ferryman coordinator
-After=network-online.target
-Wants=network-online.target
+```bash
+install -Dm644 contrib/ferryman.sysusers /etc/sysusers.d/ferryman.conf
+systemd-sysusers                                   # creates the ferryman user and group
 
-[Service]
-ExecStart=/usr/local/bin/ferryman coordinator -c /etc/ferryman/coordinator.yaml
-Restart=on-failure
-User=ferryman
-StateDirectory=ferryman-coordinator
+# The user needs to read the config and keys, nothing more.
+chgrp -R ferryman /etc/ferryman/coordinator.yaml /etc/ferryman/keys
+chmod 0640 /etc/ferryman/coordinator.yaml /etc/ferryman/keys/*.json
+chmod 0750 /etc/ferryman/keys
 
-[Install]
-WantedBy=multi-user.target
+install -Dm644 contrib/ferryman-coordinator.service /etc/systemd/system/ferryman-coordinator.service
+systemctl daemon-reload && systemctl enable --now ferryman-coordinator
+curl -s 127.0.0.1:8470/healthz
 ```
 
-It needs no root: only its `state` directory and read access to `keys_dir`. Run it close to Traefik — the same host or LXC is ideal, bound to `127.0.0.1` — see [Coordinator](Coordinator#behind-traefik) and [Security](Security#coordinator).
+- **State** goes to `/var/lib/ferryman-coordinator` (`StateDirectory=`, mode 0700), which is the config's default `state:`.
+- **Sandbox:** `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp`, `PrivateDevices`, no capabilities, `MemoryDenyWriteExecute`, a `@system-service` syscall filter, and only `AF_INET`/`AF_INET6`/`AF_UNIX` sockets. It listens on an unprivileged port, so nothing more is needed.
+- **The venv's Python must live outside home directories**, because `ProtectHome=` hides `/root` and `/home`. Install as shown below, with `UV_PYTHON_INSTALL_DIR` set.
+- **Keys outside `/etc/ferryman/keys`** need read access for the `ferryman` group, wherever they are.
+- **Stopping** takes a moment: in-flight long polls are cut after 2s, and agents just retry.
+
+Run it close to Traefik: the same host or LXC is ideal, bound to `127.0.0.1`. See [Coordinator](Coordinator#behind-traefik) and [Security](Security#coordinator).
 
 ### Proxmox VE
 
