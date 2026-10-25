@@ -1,0 +1,161 @@
+Every key in the agent and coordinator configs, with defaults. Both are YAML, loaded once at startup — changes need a restart. Unknown keys are errors, so a typo fails loudly instead of being ignored.
+
+### Agent config
+
+Default location `/etc/ferryman/config.yaml` (`-c`, or `$FERRYMAN_CONFIG`).
+
+```yaml
+hostname: null            # what {hostname} expands to; default $FERRYMAN_HOSTNAME, else the system's
+coordinator: null         # see below
+paths:
+  runtime: /run/ferryman          # sockets, rendered rclone.conf, leased keys (use tmpfs)
+  cache: /var/cache/ferryman      # VFS cache, one dir per unit
+  state: /var/lib/ferryman        # pool state, granted claims
+  logs: /var/log/ferryman         # one rclone log per unit
+roots:                    # required
+  local: /pool/local              # staged files: <local>/<mountpoint>
+  remote: /pool/remote            # mounts: <remote>/<mountpoint>
+api:
+  socket: null                    # default <paths.runtime>/api.sock
+  socket_mode: 0660
+  listen: null                    # {host, port}: TCP /healthz, /readyz, /metrics
+rclone:
+  binary: rclone
+  log_level: INFO                 # rclone's --log-level
+health:
+  interval: 120                   # seconds between health checks
+  stat_timeout: 10                # seconds a stat of a mountpoint may take
+notify:
+  level: warning
+  batch: 60
+  repeat: 21600
+  mail: null                      # {to: [...], from, sendmail}
+  webhook: null                   # {url, headers}
+defaults:                 # for every unit unless it says otherwise
+  uid: null
+  gid: null
+  cache_max_size: 10G
+  cache_min_free_space: 100G
+  warm: true
+  dir_mode: 0775
+pools: {}
+units: {}
+transfers: {}
+```
+
+Names of pools, units and transfers must match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`.
+
+#### `paths`
+
+Every file ferryman touches is derived from these:
+
+| Path | What |
+|------|------|
+| `<runtime>/api.sock` | The control socket (unless `api.socket`) |
+| `<runtime>/units/<unit>/rc.sock` | The unit's rclone rc socket |
+| `<runtime>/units/<unit>/rclone.conf` | The unit's rendered rclone config (0600) |
+| `<runtime>/keys/<pool>/<key>.json` | Keys leased from the coordinator (0600) |
+| `<cache>/<unit>/` | The unit's VFS cache |
+| `<state>/pools/<pool>.json` | A local pool's rotation state |
+| `<state>/claims.json` | Claims the coordinator granted |
+| `<logs>/<unit>.log` | rclone's log for the unit |
+
+Unix socket paths are limited to 107 bytes: keep `paths.runtime` short (`/run/ferryman` is fine; a deep temp directory is not).
+
+#### `roots`
+
+A unit's `mountpoint` is relative to both: it mounts at `<remote>/<mountpoint>`, and its default transfer source is `<local>/<mountpoint>`. Relative transfer `source`s resolve under `local`.
+
+#### `api`
+
+`listen` takes `{host: 127.0.0.1, port: 8470}` (those are the defaults when you give an empty mapping). Bind to `0.0.0.0` for Prometheus or Kubernetes probes. It never serves control endpoints. See [HTTP API Reference](HTTP-API-Reference#agent-probes).
+
+#### `notify`
+
+See [Notifications](Notifications#configuring-delivery).
+
+| Key | Default | |
+|-----|---------|-|
+| `level` | `warning` | `info`, `warning` or `error`: least severe to send |
+| `batch` | `60` | Seconds to collect events into one message |
+| `repeat` | `21600` | Re-send an open problem after this long |
+| `mail.to` | *(required with mail)* | List of addresses |
+| `mail.from` | `ferryman@<hostname>` | |
+| `mail.sendmail` | `/usr/sbin/sendmail` | Called as `sendmail -t -oi` |
+| `webhook.url` | *(required with webhook)* | Receives a JSON POST |
+| `webhook.headers` | `{}` | e.g. `Authorization` |
+
+#### `defaults`
+
+| Key | Default | |
+|-----|---------|-|
+| `uid`, `gid` | — | `--uid`/`--gid` for mounts; owner of created mount dirs |
+| `cache_max_size` | `10G` | Per-mount `--vfs-cache-max-size` |
+| `cache_min_free_space` | `100G` | `--vfs-cache-min-free-space` for every mount |
+| `warm` | `true` | Warm the dir cache after each start |
+| `dir_mode` | `0775` | Mode of mount dirs ferryman creates. YAML octal: `0775`, `02775`. |
+
+#### `pools`, `units`, `transfers`
+
+Field-by-field in [Key Pools and Rotation](Key-Pools-and-Rotation#defining-a-pool), [Units](Units#defining-a-unit) and [Transfers](Transfers#defining-a-transfer). Cross-checks at load:
+
+- A unit's `pool` must exist; `drive` units need one.
+- Mount units can't share a `mountpoint`.
+- A transfer's `unit` must exist; `schedule` must be a valid cron expression.
+- `allow_empty`/`max_delete` only with `mode: sync`; a sync's `dest` may only use weekly time placeholders.
+- [Placeholders](Placeholders) must be known names, with time ones only in `dest`.
+- A local pool needs `keys_dir` and at least one key, no duplicates; a `coordinator: true` pool has neither, and requires a `coordinator:` block.
+
+#### `coordinator`
+
+| Key | Default | |
+|-----|---------|-|
+| `url` | *(required)* | e.g. `https://ferryman.example.org` |
+| `token_file` | *(required)* | File holding this agent's token |
+| `agent` | — | Informational; the token identifies the agent |
+| `report_interval` | `15` | Seconds between status reports |
+| `commands` | `true` | Accept restart/run commands from the web UI |
+
+### Coordinator config
+
+Default location `/etc/ferryman/coordinator.yaml` (`-c`, or `$FERRYMAN_COORDINATOR_CONFIG`).
+
+```yaml
+listen:
+  host: 127.0.0.1
+  port: 8470
+  forwarded_allow_ips: 127.0.0.1   # Traefik's address(es), trusted for X-Forwarded-For
+state: /var/lib/ferryman-coordinator
+watch_timeout: 30                  # seconds a long poll (watch, commands) waits
+ui:
+  enabled: false
+  user_header: X-authentik-username   # null disables the check (testing only)
+pools:                             # same shape as an agent's local pools
+  uploads:
+    keys_dir: /etc/ferryman/keys
+    keys: [sa-01@proj.iam.gserviceaccount.com, sa-02@proj.iam.gserviceaccount.com]
+agents:
+  pve-node-01:
+    token_sha256: <64 hex chars from ferryman token>
+    pools: [uploads]               # pools this agent may lease
+```
+
+Checks at load: pools are local pools (no `coordinator: true`), agents reference existing pools, agent names are valid, no two agents share a token hash. At startup every key file is validated and each pool's current key logged.
+
+### Environment variables
+
+| Variable | Used by | |
+|----------|---------|-|
+| `FERRYMAN_CONFIG` | CLI, agent | Default agent config path |
+| `FERRYMAN_COORDINATOR_CONFIG` | coordinator | Default coordinator config path |
+| `FERRYMAN_SOCKET` | CLI | Agent socket to talk to |
+| `FERRYMAN_HOSTNAME` | agent | `{hostname}` when `hostname:` is unset |
+| `NOTIFY_SOCKET`, `WATCHDOG_USEC` | agent | Set by systemd; not passed on to rclone |
+| `JOURNAL_STREAM` | agent | Set by systemd; drops timestamps from log lines |
+
+Any other variable can be read into a transfer's paths with `{env:NAME}`.
+
+### See Also
+
+- [Examples](Examples) — complete configs
+- [Deployment](Deployment)

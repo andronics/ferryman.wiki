@@ -1,0 +1,51 @@
+## ⛴️ ferryman
+
+[GitHub](https://github.com/andronics/ferryman) • [Issues](https://github.com/andronics/ferryman/issues)
+
+---
+
+### 📚 Getting Started
+- [Home](Home)
+- [Introduction](Introduction)
+- [Quick Start](Quick-Start)
+
+### 📖 Core Concepts
+- [Units](Units)
+- [Transfers](Transfers)
+- [Placeholders](Placeholders)
+- [Key Pools and Rotation](Key-Pools-and-Rotation)
+- [Coordinator](Coordinator)
+- [Health and Supervision](Health-and-Supervision)
+
+### 🎛️ Control & Observability
+- [CLI Reference](CLI-Reference)
+- [HTTP API Reference](HTTP-API-Reference)
+- [Web UI](Web-UI)
+- [Notifications](Notifications)
+- [Metrics](Metrics)
+
+### 🔒 Security
+- [Security](Security)
+
+### 🔧 Configuration
+- [In-Depth Configuration](In-Depth-Configuration)
+- [Deployment](Deployment)
+- [Examples](Examples)
+
+### 🆘 Help & Support
+- [FAQ](Frequently-Asked-Questions)
+- [Troubleshooting](Troubleshooting)
+
+### 🧑‍💻 For Developers
+- [Contributing](Contributing)
+- [Architecture Internals](Architecture-Internals)
+- [Testing Guide](Testing-Guide)
+
+---
+
+### 🔑 Key Features
+- 💾 One supervised rclone process per Drive mount
+- 🔄 Live key rotation on the 750G/day cap, no remount
+- 🗄️ Move, copy and sync backups with safety rails
+- 🌐 Shared coordinator for multi-host key pools
+- 📊 Metrics, mail/webhook alerts and a web UI

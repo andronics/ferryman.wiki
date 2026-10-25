@@ -1,0 +1,93 @@
+A **transfer** copies files from a local directory into a unit's remote. It runs as an rc job *inside the unit's own rclone process* — not as a second rclone — so a key rotation moves the mount and the running upload together, and the result comes back over the rc socket.
+
+### Defining a transfer
+
+```yaml
+transfers:
+  media-tv:                       # staging: whatever lands locally goes up
+    unit: media-tv
+    mode: move
+    schedule: "0 */4 * * *"
+    min_age: 5m
+  pve-dump:                       # a backup: mirror a directory to Drive
+    unit: backups
+    mode: sync
+    source: /var/lib/vz/dump
+    dest: proxmox/{hostname}/dump
+    exclude: ["*.tmp", "*.dat"]
+    max_delete: 20
+    schedule: "30 3 * * *"
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `unit` | *(required)* | The unit whose process runs it |
+| `mode` | `move` | `move`, `copy` or `sync` — see below |
+| `source` | `<roots.local>/<unit mountpoint>` | Absolute, or relative to `roots.local`. Takes [fixed placeholders](Placeholders). |
+| `dest` | `""` (the remote's root) | Path inside the unit's remote. Takes [fixed and time placeholders](Placeholders). |
+| `schedule` | — | 5-field cron expression in the host's local timezone. Omit to run on demand only. |
+| `transfers` | `8` | Parallel file transfers |
+| `checkers` | `8` | Parallel checkers |
+| `exclude` | `[]` | rclone filter patterns of source files to leave alone |
+| `min_age` | — | Skip files modified more recently than this (`15m`, `2h`) — ones still being written |
+| `allow_empty` | `false` | `sync` only: allow a sync from an empty source |
+| `max_delete` | — | `sync` only: abort the job after this many deletions |
+
+### Modes
+
+| Mode | rclone | Source | Destination |
+|------|--------|--------|-------------|
+| `move` | `sync/move` with `deleteEmptySrcDirs` | Each file deleted once uploaded; emptied directories removed | Files added or replaced |
+| `copy` | `sync/copy` | Untouched | Files added or replaced; nothing deleted |
+| `sync` | `sync/sync` | Untouched | Made a mirror: **files not in the source are deleted** |
+
+`move` is the staging flow inherited from `remote`: anything dropped under `roots.local/<mountpoint>` goes up on the next run. `copy` and `sync` are for backups.
+
+### Sync safety rails
+
+A `sync` deletes whatever is at the destination but not in the source, so:
+
+- **An empty source is refused.** A sync from an empty directory would wipe the destination — a backup job that ran before its dumps landed, or a missing NFS mount that left an empty directory behind. The run fails with `... is empty; a sync from it would delete everything at the destination (set allow_empty to mean it)`.
+- **`max_delete`** aborts the job after that many deletions. rclone has already deleted those files by the time it stops; it limits damage, it doesn't prevent it.
+- **Date-based destinations are rejected** for `sync` at config load — see [Placeholders](Placeholders#sync-and-time-placeholders).
+- On a [coordinator](Coordinator) pool, a sync whose destination overlaps another host's transfer on the same drive is refused a claim and never runs.
+
+### What happens on a run
+
+1. **Claim check** — on a coordinator pool, a transfer without a granted claim fails here (so a blocked transfer shows as failing even with nothing to move).
+2. **Missing source** → `ok`, "nothing to do". Most units never have anything staged; that's not a failure.
+3. **Empty source** with `mode: sync` and no `allow_empty` → fails.
+4. **Unit must be `ready`**, otherwise the run fails with `unit X is not ready (backoff)`.
+5. The stats group `transfer-<name>` is reset, so the summary covers this run only.
+6. The job is submitted with `Transfers`/`Checkers`/`BufferSize 16M`/`DryRun`, plus `MaxDelete` and filters if set. The destination is expanded **once per run**.
+7. **On `User rate limit exceeded.`** with a rotating pool: the pool advances (once, however many transfers hit it — see [Key Pools and Rotation](Key-Pools-and-Rotation)), every unit on it switches key, and the job is resubmitted to the same destination. After every key in the pool has hit the cap, the run fails.
+8. The result — files, bytes, errors, dest — is kept as the transfer's `last` and logged.
+
+Only one run of a transfer at a time: a scheduled run that would overlap a running one is skipped; an on-demand run returns `transfer X is already running`.
+
+### Running on demand
+
+```bash
+ferryman run pve-dump              # wait for the result
+ferryman run pve-dump --dry-run    # rclone DryRun: report what would change
+ferryman run pve-dump --no-wait    # start it and return
+```
+
+`ferryman sync <transfer>` still works as an alias (it's what `remote` called it). Runs belong to the agent, not the CLI: Ctrl-C on the client doesn't abort the job, and stopping the agent stops the job inside rclone cleanly.
+
+### Results and status
+
+```
+TRANSFER                 MODE  STATE            NEXT  LAST RUN
+media-tv                 move  idle         in 2h14m  1h45m ago: 12 file(s), 41.3G, 0 error(s)
+pve-dump                 sync  idle        in 21h05m  6h29m ago: FAILED /var/lib/vz/dump is empty; ...
+```
+
+`ferryman --json status` includes each transfer's resolved `source` and `dest`, `next_run`, `last` result and `last_ok_at`. Failures and recoveries raise [notifications](Notifications); counters and last-success timestamps are in [Metrics](Metrics).
+
+### See Also
+
+- [Placeholders](Placeholders) — `{hostname}`, `{weekday}` and friends in `source`/`dest`
+- [Key Pools and Rotation](Key-Pools-and-Rotation) — what a cap hit mid-transfer does
+- [Coordinator](Coordinator#transfer-claims) — claims between hosts
+- [Examples](Examples) — complete backup configs
