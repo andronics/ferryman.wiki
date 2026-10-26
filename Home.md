@@ -35,6 +35,7 @@ One daemon, one YAML file, rclone does the data path. **[Get started →](Quick-
   - [Key Pools and Rotation](Key-Pools-and-Rotation)
   - [Coordinator](Coordinator)
   - [Health and Supervision](Health-and-Supervision)
+  - [Upload Tuning](Upload-Tuning)
 - **Control & Observability**
   - [CLI Reference](CLI-Reference)
   - [HTTP API Reference](HTTP-API-Reference)

@@ -26,8 +26,8 @@ transfers:
 | `source` | `<roots.local>/<unit mountpoint>` | Absolute, or relative to `roots.local`. Takes [fixed placeholders](Placeholders). |
 | `dest` | `""` (the remote's root) | Path inside the unit's remote. Takes [fixed and time placeholders](Placeholders). |
 | `schedule` | — | 5-field cron expression in the host's local timezone. Omit to run on demand only. |
-| `transfers` | `8` | Parallel file transfers |
-| `checkers` | `8` | Parallel checkers |
+| `transfers` | the active [tuning profile](Upload-Tuning#profiles-and-precedence)'s, else `8` | Parallel file transfers |
+| `checkers` | the active tuning profile's transfer count, else `8` | Parallel checkers |
 | `exclude` | `[]` | rclone filter patterns of source files to leave alone |
 | `min_age` | — | Skip files modified more recently than this (`15m`, `2h`) — ones still being written |
 | `allow_empty` | `false` | `sync` only: allow a sync from an empty source |

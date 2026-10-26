@@ -15,6 +15,10 @@ The agent turns state changes worth a person's attention into **events**, keeps 
 | `pool.exhausted` | error | Every key in a pool has hit the cap |
 | `coordinator.unreachable` | warning | A coordinator pool's lease or watch failed |
 | `coordinator.recovered` | info (recovery) | The coordinator answers again |
+| `tune.failed` | error | An [upload tune](Upload-Tuning) failed (probe process died, cap hit, runaway memory) |
+| `tune.drift` | warning | Several large transfer runs in a row ran well below the tuning profile's rate ([drift](Upload-Tuning#drift)) |
+| `tune.done` | info (recovery) | A tune finished |
+| `tune.recovered` | info (recovery) | A transfer ran at the profile's rate again |
 
 Every event is kept (the last 200) whether or not anything is sent:
 

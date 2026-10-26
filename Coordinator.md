@@ -101,6 +101,10 @@ http:
 - Set `forwarded_allow_ips` to Traefik's address so logs show agents' real IPs.
 - Keys cross the Traefik → coordinator hop in plain HTTP. Bind the coordinator to `127.0.0.1` when Traefik runs on the same host, otherwise keep that hop on a trusted network. See [Security](Security#coordinator).
 
+### Uplink locks
+
+Agents whose `tuning.uplink` names the same uplink [tune](Upload-Tuning) one at a time: each takes a lease on the uplink from the coordinator before probing and releases it after. Leases live in memory and expire on their own (a tune's worst case plus five minutes, two hours at most).
+
 ### Coordinator HTTP API
 
 Listed in [HTTP API Reference](HTTP-API-Reference#coordinator-api).

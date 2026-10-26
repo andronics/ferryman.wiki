@@ -38,6 +38,20 @@ defaults:                 # for every unit unless it says otherwise
   cache_min_free_space: 100G
   warm: true
   dir_mode: 0775
+tuning:                   # see Upload Tuning
+  budget: 32G
+  probe_bytes: 2G
+  max_memory: 2G
+  warmup: 3
+  window: 15
+  repeats: 2
+  chunk_sizes: [8M, 16M, 32M, 64M, 128M, 256M]
+  transfers: [1, 2, 4, 8, 12, 16]
+  apply: suggest
+  schedule: null
+  uplink: null
+  drift: 0.6
+  drift_runs: 3
 pools: {}
 units: {}
 transfers: {}
@@ -95,13 +109,29 @@ See [Notifications](Notifications#configuring-delivery).
 | `warm` | `true` | Warm the dir cache after each start |
 | `dir_mode` | `0775` | Mode of mount dirs ferryman creates. YAML octal: `0775`, `02775`. |
 
+#### `tuning`
+
+| Key | Default | |
+|-----|---------|-|
+| `budget` | `32G` | Most a whole [tune](Upload-Tuning) may upload (counts against the daily cap) |
+| `probe_bytes` | `2G` | Most one probe run may upload |
+| `max_memory` | `2G` | Transfers × chunk size never exceeds this |
+| `warmup`, `window` | `3`, `15` | Seconds discarded, then measured, per probe run |
+| `repeats` | `2` | Runs per setting; the best counts |
+| `chunk_sizes` | `8M` … `256M` | Step A's grid, ascending |
+| `transfers` | `1, 2, 4, 8, 12, 16` | Step B's grid, ascending, starting at 1 |
+| `apply` | `suggest` | `auto`: apply non-noisy results and re-tune on drift |
+| `schedule` | — | Cron expression for re-tunes |
+| `uplink` | — | Shared-uplink name for coordinator tune locks |
+| `drift`, `drift_runs` | `0.6`, `3` | Runs in a row below this fraction of the profile's rate raise `tune.drift` |
+
 #### `pools`, `units`, `transfers`
 
 Field-by-field in [Key Pools and Rotation](Key-Pools-and-Rotation#defining-a-pool), [Units](Units#defining-a-unit) and [Transfers](Transfers#defining-a-transfer). Cross-checks at load:
 
 - A unit's `pool` must exist; `drive` units need one.
 - Mount units can't share a `mountpoint`.
-- A transfer's `unit` must exist; `schedule` must be a valid cron expression.
+- A transfer's `unit` must exist; `schedule` (and `tuning.schedule`) must be a valid cron expression.
 - `allow_empty`/`max_delete` only with `mode: sync`; a sync's `dest` may only use weekly time placeholders.
 - [Placeholders](Placeholders) must be known names, with time ones only in `dest`.
 - A local pool needs `keys_dir` and at least one key, no duplicates; a `coordinator: true` pool has neither, and requires a `coordinator:` block.
@@ -114,7 +144,7 @@ Field-by-field in [Key Pools and Rotation](Key-Pools-and-Rotation#defining-a-poo
 | `token_file` | *(required)* | File holding this agent's token |
 | `agent` | — | Informational; the token identifies the agent |
 | `report_interval` | `15` | Seconds between status reports |
-| `commands` | `true` | Accept restart/run commands from the web UI |
+| `commands` | `true` | Accept restart/run/tune commands from the web UI |
 
 ### Coordinator config
 

@@ -16,6 +16,7 @@
 - [Key Pools and Rotation](Key-Pools-and-Rotation)
 - [Coordinator](Coordinator)
 - [Health and Supervision](Health-and-Supervision)
+- [Upload Tuning](Upload-Tuning)
 
 ### 🎛️ Control & Observability
 - [CLI Reference](CLI-Reference)

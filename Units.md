@@ -48,7 +48,7 @@ These flags are carried over from `remote`, where they were tuned against real l
 - **`--dir-cache-time 1000h`.** The directory cache is in memory and `--poll-interval 15s` keeps it correct, so expiry would only make directories cold again after a warm-up.
 - **`--vfs-cache-max-size` is per mount**, so it doesn't bound total disk use; `--vfs-cache-min-free-space` (`defaults.cache_min_free_space`, 100G) guards the shared cache disk.
 
-For `drive` units the remote also gets `scope = drive`, `chunk_size = 128M` (Drive charges a round trip per chunk; at the 8M default a stream idled half the time) and `stop_on_upload_limit = true` (the daily cap becomes a fatal error ferryman can see, instead of hours of silent retries).
+For `drive` units the remote also gets `scope = drive`, a `chunk_size` (the active [tuning profile](Upload-Tuning)'s, else `128M`: Drive charges a round trip per chunk, and at the 8M default a stream idled half the time; `options.chunk_size` overrides both — give it a suffix, a bare number is KiB to rclone) and `stop_on_upload_limit = true` (the daily cap becomes a fatal error ferryman can see, instead of hours of silent retries).
 
 ### Transfer-only units
 

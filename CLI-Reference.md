@@ -62,6 +62,9 @@ Generates an agent token and its sha256 for the coordinator config. See [Coordin
 | `ferryman run TRANSFER [--dry-run] [--no-wait]` | Run a transfer now. `--dry-run` sets rclone's DryRun; `--no-wait` returns once started. Exits 1 if the run fails. `ferryman sync` is a hidden alias. |
 | `ferryman restart UNIT` | Restart a unit's rclone process |
 | `ferryman rotate POOL` | Mark the pool's current key exhausted and move every running unit to the next. Burns that key's quota window. |
+| `ferryman tune [--unit U] [--dry-run] [--apply\|--suggest] [--no-wait]` | [Measure upload throughput](Upload-Tuning) and store a profile; apply it with `--apply` (default: `tuning.apply`). `--dry-run` prints the probe plan and the most it could upload. Probes count against the key's daily cap. |
+| `ferryman tune --use-latest` | Apply the latest stored profile without probing |
+| `ferryman tune --show` | The latest and active profiles, a running tune's progress, and each unit's chunk size and transfer's transfers/checkers with where they come from |
 | `ferryman throttle PATTERN RATE` | `core/bwlimit` on matching ready units: `10M`, `5M:1M` (upload:download), or `off`. Lasts until the process restarts. |
 
 ### Exit codes and errors

@@ -66,6 +66,18 @@ A scrape asks each ready unit's rclone for its stats (5s timeout each, in parall
 | `ferryman_pool_frees_timestamp_seconds` | gauge | When the first key of an all-exhausted pool frees |
 | `ferryman_coordinator_reachable` | gauge | Coordinator pools: 1 if the coordinator answered the last request |
 
+**Upload tuning** — labels `backend` and `profile` = `latest` (the last [tune](Upload-Tuning)) or `active` (the one in effect):
+
+| Metric | Type | Description |
+|--------|------|-------------|
+| `ferryman_tune_running` | gauge | 1 while a tune runs (label `backend` only) |
+| `ferryman_tune_rate_bytes` | gauge | Rate the profile's chosen setting reached, bytes/s |
+| `ferryman_tune_chunk_size_bytes` | gauge | The profile's chunk size |
+| `ferryman_tune_transfers` | gauge | The profile's transfer count |
+| `ferryman_tune_noisy` | gauge | 1 if its repeated probes disagreed by more than 20% |
+| `ferryman_tune_limit` | gauge | 1, label `limit` = what capped the rate (`nic`, `path`, `api`, ...) |
+| `ferryman_tune_timestamp_seconds` | gauge | When the profile was measured |
+
 Plus `ferryman_info{version, hostname} 1`.
 
 ### Coordinator metrics

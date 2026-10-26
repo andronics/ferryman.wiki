@@ -15,6 +15,7 @@ Agents report to it on their own (every `coordinator.report_interval`, 15s by de
 
 - **Agents** — one panel per configured agent: hostname, how long ago it reported (red after 60s of silence), version, then:
   - **Units**: state and since when, current upload speed, restarts, last warm-up, current key, last error, a **Restart** button
+  - **Upload tuning**: the [profile](Upload-Tuning) in effect and the latest one (chunk size × transfers, rate, what limited it), a running tune's progress, drift and the last failure, a **Tune** button
   - **Transfers**: mode, resolved destination, running/idle, schedule and next run, last run (files, bytes, or the error), **Run** and **Dry run** buttons
   - An agent that hasn't reported since the coordinator started says so.
 - **Key pools** — shared pools (with **Rotate**) and each agent's local pools: current key, exhausted keys and when they free, bad key files, epoch, last rotation.
@@ -26,6 +27,7 @@ The page refreshes every 5 seconds and follows the browser's light/dark preferen
 ### How the buttons work
 
 - **Restart / Run / Dry run** queue a command for the agent. The agent collects it on its next long poll (immediately, normally), executes it, and posts the result back. A run reports `started`; the outcome shows in the transfer's *Last run* once the next report arrives.
+- **Tune** queues a tune command the same way; the agent refuses (and the command shows `failed` with why) when it can't tune now. Probes count against the key's daily cap — the page asks first.
 - **Rotate** acts on the coordinator directly: the pool advances and every agent's watch moves its units to the new key. It burns the current key's quota window — the page asks first.
 
 Commands are only accepted for units and transfers the agent has reported. An agent with `coordinator.commands: false` never collects them, so its commands stay `pending`.

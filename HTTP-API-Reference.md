@@ -21,7 +21,7 @@ curl --unix-socket /run/ferryman/api.sock http://ferryman/v1/status
 | GET | `/healthz` | | `{"ok": true}` |
 | GET | `/readyz` | | See [probes](#agent-probes) |
 | GET | `/metrics` | | Prometheus text, see [Metrics](Metrics) |
-| GET | `/v1/status` | | `{hostname, units: [...], transfers: [...]}` |
+| GET | `/v1/status` | | `{hostname, units: [...], transfers: [...], tuning: {...}}` |
 | GET | `/v1/stats` | `?pattern=` | Per ready unit: `{unit, speed, bytes, files, errors, last_error}` |
 | GET | `/v1/jobs` | `?pattern=` | Running rc jobs: `{unit, jobid, group, duration}` |
 | GET | `/v1/events` | `?limit=50` | Recent [events](Notifications), oldest first |
@@ -29,10 +29,13 @@ curl --unix-socket /run/ferryman/api.sock http://ferryman/v1/status
 | POST | `/v1/units/{name}/restart` | | The unit's status after restarting |
 | POST | `/v1/transfers/{name}/run` | `{"dry_run": false, "wait": true}` | The run's result, or `{"started": true}` with `wait: false` |
 | POST | `/v1/pools/{name}/rotate` | | `{pool, current}` |
+| GET | `/v1/tune` | | `{running, progress, profile, active, last, next_run, drifting, units, transfers}` — see [Upload Tuning](Upload-Tuning) |
+| POST | `/v1/tune` | `{"unit": null, "dry_run": false, "apply": null, "wait": true}` | `{ok, profile, applied}`, the plan with `dry_run`, or `{"started": true}` |
+| POST | `/v1/tune/apply` | | `{applied: [{unit, chunk_size, live, was}]}` |
 | POST | `/v1/throttle` | `{"pattern": "media-*", "rate": "10M"}` | `[{unit, rate}]` |
 | POST | `/v1/health` | | `{unit: verdict}` |
 
-**Status codes:** 404 for an unknown unit/transfer/pool, 409 for a transfer already running or a pool error (e.g. every key exhausted).
+**Status codes:** 404 for an unknown unit/transfer/pool, 409 for a transfer already running, a pool error (e.g. every key exhausted), or a tune that can't run now (one running, a transfer using the link, no ready drive unit, the uplink locked).
 
 **A unit in `/v1/status`:**
 ```json
@@ -83,6 +86,8 @@ Every `/v1/` route needs `Authorization: Bearer <token>` (see [Coordinator](Coor
 | PUT | `/v1/claims` | `[{transfer, target, dest, mode}]` | `{accepted: [...], conflicts: [{transfer, owner, owner_transfer}]}` — replaces this agent's claims |
 | PUT | `/v1/report` | The agent's status, stats, local pools, recent events | `{"ok": true}` |
 | GET | `/v1/commands` | | This agent's pending commands, waiting up to `watch_timeout` for one |
+| POST | `/v1/tune-lock/{uplink}` | `{"ttl": seconds}` | `{granted, holder, until}` — one tuning agent per [uplink](Upload-Tuning#scheduled-re-tunes-and-shared-uplinks) |
+| DELETE | `/v1/tune-lock/{uplink}` | | Releases this agent's lock |
 | POST | `/v1/commands/{id}` | `{"ok": bool, ...}` | Records a command's result |
 
 **Status codes:** 401 missing/unknown token, 403 pool not allowed for this agent, 404 unknown pool/command, 409 every key exhausted (with `frees_at`, a Unix timestamp), 500 a pool error such as an unreadable key file.
@@ -96,6 +101,7 @@ Every `/v1/` route needs `Authorization: Bearer <token>` (see [Coordinator](Coor
 | GET | `/ui/api/state` | | Agents with their last reports, pools, claims, commands |
 | POST | `/ui/api/agents/{agent}/units/{name}/restart` | | Queues a restart command |
 | POST | `/ui/api/agents/{agent}/transfers/{name}/run` | `{"dry_run": false}` | Queues a run command |
+| POST | `/ui/api/agents/{agent}/tune` | `{"apply": null}` | Queues a tune command |
 | POST | `/ui/api/pools/{pool}/rotate` | | Rotates a shared pool now |
 
 Commands go only to units and transfers the agent has reported. See [Web UI](Web-UI).
