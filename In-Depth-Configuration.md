@@ -30,6 +30,8 @@ notify:
   repeat: 6h                       # re-send a problem still open after this long
   channels: {}
   rules: null                      # null: the default rule (every warning and error, to every channel)
+actions:
+  enabled: true                    # false: rules' `do` only record what they'd do (action.planned)
 health:                   # every agent's
   interval: 120                    # seconds between health checks
   stat_timeout: 10                 # seconds a stat of a mount path may take
@@ -143,7 +145,13 @@ Only the controller notifies. See [Notifications](Notifications) for channels an
 | `batch` | `60` | Collect notifications this long, then send one message per channel. Seconds, or a duration (`90s`, `15m`, `6h`, `2d`). |
 | `repeat` | `6h` | Re-send a problem still open after this long |
 | `channels` | `{}` | Name → exactly one of `smtp`, `sendmail`, `webhook` |
-| `rules` | `null` | `null`: one default rule sending every warning and error to every channel. `[]`: nothing is sent. |
+| `rules` | `null` | `null`: one default rule sending every warning and error to every channel. `[]`: nothing is sent. A rule's `do` makes it act: see [Rules that act](Notifications#rules-that-act). |
+
+#### `actions`
+
+| Key | Default | |
+|-----|---------|-|
+| `enabled` | `true` | `false`: every rule's `do` only records what it would have done (`action.planned`); the rules keep notifying. A kill switch, and a way to try new rules. |
 
 #### `pools`
 
@@ -188,11 +196,12 @@ What depends on the host is checked by the agent each time it applies its slice,
 |------|------|
 | `<state>/pools/<pool>.json` | Each pool's rotation state |
 | `<state>/probe/` | Scratch space for [key probes](Key-Pools-and-Rotation#probing-exhausted-keys) |
-| `<state>/events.jsonl` | Every agent's events and the controller's own, trimmed to `retention_days` when the controller starts |
+| `<state>/events.jsonl` | Every agent's events and the controller's own, trimmed to `retention_days` at start and daily |
 | `<state>/events-seq.json` | The last event stored from each agent's outbox, so a resent batch is stored once |
 | `<state>/problems.json` | Open [problems](Notifications#problems-and-recoveries), so a restart doesn't re-send them |
+| `<state>/actions.json` | [Actions](Notifications#rules-that-act) waiting out their `delay`, and the counts behind each `limit` |
 
-None of it is secret. Reports, commands and uplink locks live in memory: agents re-report within seconds of a restart.
+None of it is secret. Reports, commands and uplink locks live in memory: agents re-report within seconds of a restart. Commands expire if their agent doesn't collect them within 10 minutes.
 
 ### Agent config
 

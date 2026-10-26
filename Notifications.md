@@ -148,7 +148,8 @@ notify:
 | `when.agents` | | Matching events from N distinct agents, or `all-bound`: from every agent the subject unit is bound to (for events whose subject is a unit, such as `unit.failed`) |
 | `when.within` | *(required with `when`)* | The window: seconds, or `90s`, `15m`, `6h`, `2d` |
 | `when.per` | `[agent, subject]` with `count`; `[subject]` with `agents` | Count separately for each value of these fields (`agent`, `subject`, `kind`). `agents` can't be counted per agent. |
-| `send` | *(required)* | Channel names |
+| `send` | — | Channel names. A rule needs `send`, [`do`](#rules-that-act), or both. |
+| `do` | — | An action the rule takes when it fires: see [Rules that act](#rules-that-act) |
 
 Set exactly one of `count` and `agents`. Windows count events by when they **happened**, not when they arrived, so a backlog delivered at once doesn't look like a burst.
 
@@ -164,6 +165,78 @@ A firing rule on a `warning` or `error` event opens a **problem**, keyed by the 
 - **Closed by its recovery.** A recovery event of the same family, agent and subject (`unit.recovered` for `unit.failed`) closes it and is sent to the same channels. A recovery is sent only if its problem was: nothing announces the end of something nobody was told about.
 - **Info events** that aren't recoveries open nothing: each match is sent, every time.
 - **Kept.** Open problems are kept in `<state>/problems.json`, so a controller restart doesn't send them all again. Removing a rule closes its problems quietly.
+
+### Rules that act
+
+A rule can also **do** something when it fires: restart a unit, retry or run a transfer, re-tune a host, rotate a pool. With `send` it notifies and acts; without, it acts quietly. Every action is recorded as an event either way.
+
+```yaml
+notify:
+  rules:
+    - name: heal                    # 3 failures in 15 minutes: restart it, tell ops
+      match: {kind: unit.failed}
+      when: {count: 3, within: 15m}
+      send: [ops]
+      do:
+        action: restart
+        delay: 1m                   # give it a minute; cancelled if it recovers meanwhile
+        limit: {count: 3, within: 1h}
+    - name: retry-transfers         # one more try, unless a run succeeds first
+      match: {kind: transfer.failed}
+      do: {action: retry, delay: 10m}
+    - name: rewarm                  # the dir-cache warm-up failed: restart the unit
+      match: {kind: warm.failed}
+      do: {action: restart, every: 30m, limit: {count: 2, within: 6h}}
+    - name: catch-up                # the unit is back: move what piled up meanwhile
+      match: {kind: unit.recovered, subject: media-tv}
+      do: {action: run, transfer: tv-uploads, agent: "{agent}"}
+    - name: retune
+      match: {kind: tune.drift}
+      do: {action: tune, limit: {count: 1, within: 7d}}
+```
+
+| `action` | Does | Target, unless given |
+|---|---|---|
+| `restart` | Restarts a unit on its agent | The event's unit (`unit.*`, `warm.*`, `mount.*`, `serve.*` events), on the event's agent |
+| `retry` | Runs a failed transfer again | The event's transfer (`transfer.*` events), on the event's agent |
+| `run` | Runs a transfer | `transfer` (required), on the event's agent or `agent` |
+| `tune` | [Re-tunes](Upload-Tuning) a host's uploads | The event's agent |
+| `rotate` | Rotates a pool [by hand](Key-Pools-and-Rotation): the current key keeps its quota | `pool`, else the event's pool (`pool.*`), or the failed transfer's unit's pool (`transfer.*`) |
+
+`agent`, `unit`, `transfer` and `pool` name the target outright, and take `{agent}` and `{subject}` from the event.
+
+| Field | Default | |
+|---|---|---|
+| `action` | *(required)* | One of the above |
+| `delay` | `0` | Wait this long first. If the problem closes meanwhile (the unit recovered by itself), the action is cancelled. |
+| `limit` | `{count: 3, within: 1h}` | At most this many actions per rule and target in the window. Past it the action isn't taken and `action.limited` is raised (an error, which a rule can send): a broken unit isn't restarted forever. |
+| `every` | — | While the problem stays open, act again this often (within `limit`). Unset: once per problem. |
+| `dry_run` | `false` | Only record what it would do (`action.planned`) |
+
+How it behaves:
+
+- **Once per problem.** An action is taken when its rule fires and opens a problem; matches that keep the problem open don't act again, unless `every` says so. A recovery a rule names in `match.kind` (as `catch-up` does) fires it too.
+- **Never on late events.** An event that arrived in a [backlog](#backlogs) (more than 2 minutes late) takes no action: what it described has likely changed. It's recorded as `action.skipped`, and the backlog summary says so.
+- **Not twice at once.** The same action on the same target isn't planned again while one waits.
+- **Kept.** Waiting actions and the counts behind `limit` are in `<state>/actions.json`: a controller restart neither drops nor repeats them.
+- **Expiring commands.** Actions reach agents as the commands the UI's buttons send. One its agent doesn't collect within 10 minutes (the agent is away) expires (`action.expired`) instead of running when it comes back.
+- **A kill switch.** `actions: {enabled: false}` at the top of `controller.yaml` turns every rule's `do` into `action.planned`: the rules keep notifying. Also a safe way to try new rules; reloading the config turns them back on.
+
+Checked at load: the target can be worked out from what the rule matches or is given (`restart` on `pool.*` events has no unit), and a named agent, unit, transfer or pool exists and is bound where it's named.
+
+A notification from a rule that acts says what it does: `-> restart unit media-tv on pve-01 in 60s`, or `-> restart ... not done: limit reached`.
+
+**Action events** (the controller's, with the rule's name as subject):
+
+| Event | Severity | |
+|---|---|---|
+| `action.taken` | info | Queued to the agent (with the command id), or done (`rotate`) |
+| `action.done` / `action.failed` | info / error | The agent's result; or a target gone since planning |
+| `action.cancelled` | info | Its problem closed during `delay` |
+| `action.limited` | error | Over `limit`: not taken |
+| `action.skipped` | info | The event came late |
+| `action.expired` | warning | The agent never collected the command |
+| `action.planned` | info | `dry_run`, or actions are off |
 
 ### Batching
 

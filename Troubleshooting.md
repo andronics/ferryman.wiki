@@ -164,7 +164,19 @@ The request didn't come through the auth proxy (or the proxy doesn't pass that h
 
 #### Issue: UI button says `sent` but nothing happens
 
-The command is waiting for the agent: the agent may be offline (its report age turns red), or it has `controller.commands: false` in its `agent.yaml`. Pending commands are lost if the controller restarts.
+The command is waiting for the agent: the agent may be offline (its report age turns red), or it has `controller.commands: false` in its `agent.yaml`. A command its agent doesn't collect within 10 minutes expires (state `expired`); pending commands are also lost if the controller restarts.
+
+#### Issue: A rule didn't act
+
+Look for `action.*` events with the rule's name as subject:
+
+- `action.limited`: the rule hit its `limit` for that target; it acts again once the window has room.
+- `action.skipped`: the event came late, in a backlog; rules never act on those.
+- `action.cancelled`: the problem closed during `delay` (it recovered by itself).
+- `action.planned`: `dry_run: true` on the rule, or `actions: {enabled: false}`.
+- `action.expired`: the agent never collected the command (it was away).
+- `action.failed`: the agent refused it (a transfer already running, a unit no longer bound there).
+- Nothing at all: the rule didn't fire, or the problem was already open (an action is once per problem unless `every` is set), or the config with the rule never loaded (`config.invalid`).
 
 #### Issue: No notifications arrive
 
