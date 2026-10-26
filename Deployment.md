@@ -1,10 +1,10 @@
-ferryman runs two ways: from a venv under systemd, or from the [Docker image](#docker) (`ghcr.io/andronics/ferryman`), which bundles Python, a pinned rclone and FUSE. Either way it needs Linux, FUSE for mounts, and writable runtime/cache/state directories. This page covers both, and what's known about Proxmox and Talos. No Kubernetes manifests ship.
+ferryman runs two ways: from a venv under systemd, or from the [Docker image](#docker) (`ghcr.io/andronics/ferryman`), which bundles Python, a pinned rclone and FUSE. Either way it needs Linux, FUSE for mounts, and writable runtime/cache/state directories. This page covers both, Proxmox, and Kubernetes (Talos), for which manifests ship in `contrib/k8s`.
 
 | Way | Good for |
 |-----|----------|
 | [Venv under systemd](#install-into-a-venv) | A host or LXC you manage: Proxmox nodes, a NAS. The most tested path. |
 | [Docker / Compose](#docker) | Hosts that already run containers; no Python or rclone to install. |
-| [Talos / Kubernetes](#talos--kubernetes) | A privileged DaemonSet with the same image. |
+| [Talos / Kubernetes](#talos--kubernetes) | The agent as a DaemonSet and the coordinator, from [`contrib/k8s`](https://github.com/andronics/ferryman/tree/main/contrib/k8s). |
 
 ### Requirements
 
@@ -182,40 +182,61 @@ docker compose --profile coordinator up -d       # the coordinator too
 
 ### Talos / Kubernetes
 
-No manifests ship; the [image](#docker) is the one to run. A spike (`spike/talos-fuse.yaml` in the repo) established what works on Talos:
+[`contrib/k8s`](https://github.com/andronics/ferryman/tree/main/contrib/k8s) is a Kustomize base: the agent as a privileged DaemonSet, and the coordinator that leases it keys, so no key file is stored on a node. Tested on Talos 1.14 (Kubernetes 1.37, Cilium): mounts, propagation to other pods, per-node coordinator tokens, clean and forced pod restarts.
 
-- **FUSE works in a privileged pod.**
-- **`/var/mnt` is read-only to the kubelet; use a hostPath under `/var/lib`** (e.g. `/var/lib/ferryman`).
-- **Mount propagation works:** the mounting container uses `mountPropagation: Bidirectional`; consumer pods mount the same hostPath with `HostToContainer` (read-only is fine) and see the FUSE mount.
-- **A pod killed without cleanup leaves a dead endpoint** on the host; ferryman detaches stale endpoints before mounting, so this heals on restart.
+| File | What |
+|------|------|
+| `namespace.yaml` | `ferryman`, with the `privileged` Pod Security level the agent needs |
+| `agent/daemonset.yaml` | The agent on every node |
+| `agent/config.yaml` | Its config, generated into the `ferryman-config` Secret |
+| `coordinator/deployment.yaml` | The coordinator: one replica, non-root, read-only root filesystem, no capabilities |
+| `coordinator/coordinator.yaml` | Its config, generated into a Secret (it holds token hashes) |
+| `coordinator/pvc.yaml`, `service.yaml` | Its state (1Gi, default StorageClass), and `ferryman-coordinator:8470` |
+| `coordinator/networkpolicy.yaml` | Only the agents and the `traefik` namespace reach the coordinator: leases carry keys over plain HTTP |
 
-Shape of an agent DaemonSet, from those findings:
-
-```yaml
-image: ghcr.io/andronics/ferryman:0.2.0
-args: ["agent"]
-securityContext: {privileged: true}                # FUSE, and root for read_only binds
-env:
-  - name: FERRYMAN_HOSTNAME                        # {hostname} = the node, not the pod
-    valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
-volumeMounts:                                      # one per mount path, Bidirectional
-  - {name: media-tv, mountPath: /var/lib/drive/media-tv, mountPropagation: Bidirectional}
-  - {name: media-movies, mountPath: /var/lib/drive/media-movies, mountPropagation: Bidirectional}
-  - {name: cache, mountPath: /var/cache/ferryman}
-  - {name: config, mountPath: /etc/ferryman, readOnly: true}   # a Secret: config.yaml
-volumes:
-  - {name: media-tv, hostPath: {path: /var/lib/drive/media-tv, type: DirectoryOrCreate}}
-  - {name: media-movies, hostPath: {path: /var/lib/drive/media-movies, type: DirectoryOrCreate}}
-  - {name: cache, hostPath: {path: /var/cache/ferryman, type: DirectoryOrCreate}}
-  - {name: config, secret: {secretName: ferryman-config}}
+```bash
+# 1. Edit agent/config.yaml (units, mount paths) and coordinator/coordinator.yaml (pools, keys).
+# 2. One token per node, and the keys. Neither is generated from files in
+#    the repo: create them, or SOPS-encrypt them for Flux.
+mkdir tokens
+for n in $(kubectl get nodes -o name | cut -d/ -f2); do
+  docker run --rm ghcr.io/andronics/ferryman token   # token -> tokens/$n, sha256 -> agents.$n in coordinator.yaml
+done
+kubectl create namespace ferryman
+kubectl -n ferryman create secret generic ferryman-agent-tokens --from-file=tokens/
+kubectl -n ferryman create secret generic ferryman-keys --from-file=keys/   # <client_email>.json each
+# 3.
+kubectl apply -k contrib/k8s
+kubectl -n ferryman get pods -o wide
+kubectl -n ferryman exec ds/ferryman-agent -c agent -- ferryman status
 ```
 
-- **One volume per mount path**, each with `mountPropagation: Bidirectional`, so the FUSE mount (or read-only bind) made inside the pod shows on the node. The units list the same paths under `mounts:`. Consumer pods mount the hostPath with `HostToContainer`.
-- **Keep mount paths out of `/var/lib/ferryman`**: that's `paths.state` by default, and a mount there fails the [path checks](Units#mount-paths).
-- **`read_only` mounts** are bind mounts, which need root: the privileged pod has it.
-- **Servers** listen inside the pod's network namespace. Expose them with a Service or `hostPort`, or run the pod with `hostNetwork`; an FTP server needs its whole `passive_port` range reachable, which is simplest with `hostNetwork`.
+Point Flux at a copy of the directory (or reference it as a remote base and patch it) the same way. The image tag is set once, in `kustomization.yaml` (`images:`).
 
-Turn `api.listen` on for `/readyz` as the readiness probe, use the [webhook](Notifications#webhook) for alerts (pods have no MTA), and coordinator pools so no key file is ever stored in the cluster.
+**How the agent pod is built:**
+
+- **Privileged**, for FUSE and the bind mounts behind `read_only` mounts.
+- **Mounts live under `/var/lib/drive`**, one hostPath with `mountPropagation: Bidirectional`, so a mount made in the pod shows on the node. Units list paths under it (`/var/lib/drive/media-tv`). On Talos `/var/mnt` is read-only to the kubelet; `/var/lib` works. Not under `/var/lib/ferryman`: that's `paths.state`, and `verify` refuses it.
+- **State, cache and logs** are hostPaths at the default `paths` (`/var/lib/ferryman`, `/var/cache/ferryman`, `/var/log/ferryman`), so a restarted pod keeps its tuning profiles and cache.
+- **`/run/ferryman`** (sockets, leased keys) is a memory-backed `emptyDir`.
+- **One coordinator token per node.** The coordinator keys reports and backup claims by agent, so pods sharing a token would overwrite each other. An init container copies the token stored under the node's name in `ferryman-agent-tokens` into a memory `emptyDir`, and `token_file` points there. The coordinator lists one agent per node (`talos-01`, …).
+- **`{hostname}`** is the node's name: `FERRYMAN_HOSTNAME` comes from `spec.nodeName`.
+- **Probes:** `api.listen` is on (`0.0.0.0:8470` in the pod's network); `/readyz` is the readiness probe (every unit ready), `/healthz` the liveness probe.
+- **`terminationGracePeriodSeconds: 120`**: the agent unmounts within 90s; the default 30s could kill it mid-way. A pod deleted normally takes its mounts off the node; one killed without cleanup leaves a dead endpoint, which the next pod detaches before mounting.
+- **Transfers** read from paths inside the pod: add a hostPath volume per source to the DaemonSet, at the same path as the config's `source`.
+- **Servers** listen in the pod's network. Expose them with a Service, or set `hostNetwork: true` (with `dnsPolicy: ClusterFirstWithHostNet`, so the coordinator's Service name still resolves); an FTP server's `passive_port` range is simplest that way.
+- **Alerts:** pods have no MTA; use the [webhook](Notifications#webhook).
+
+**Pods that read the mounts** mount the parent, `/var/lib/drive`, with `HostToContainer` propagation, not a single mount path: when the agent restarts, the new mount reaches them only through the parent.
+
+```yaml
+volumeMounts:
+  - {name: drive, mountPath: /media/drive, mountPropagation: HostToContainer, readOnly: true}
+volumes:
+  - {name: drive, hostPath: {path: /var/lib/drive, type: Directory}}
+```
+
+They should start after the agent is ready on their node: an init container that waits for `/media/drive/<unit>` to be a mount, or simply a restart policy that tolerates a missing library at first.
 
 ### Upgrading
 

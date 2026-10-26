@@ -106,4 +106,4 @@ Not live: restart the agent (`systemctl restart ferryman`). Mounts drop for a fe
 
 #### Q: Does it run on Talos / Kubernetes?
 
-Yes, in a privileged pod running the `ghcr.io/andronics/ferryman` image, with a hostPath under `/var/lib` and bidirectional mount propagation — verified by a spike. No manifests ship; see [Deployment](Deployment#talos--kubernetes) for the DaemonSet's shape.
+Yes: `contrib/k8s` has Kustomize manifests (the agent as a privileged DaemonSet with its mounts under a Bidirectional hostPath in `/var/lib`, plus the coordinator), tested on Talos. See [Deployment](Deployment#talos--kubernetes).

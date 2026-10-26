@@ -19,7 +19,7 @@ ferryman is a standalone rewrite of `remote`, a zsh tool built on a dotfiles lib
 ### What ferryman does *not* do
 
 - **Move data itself.** Every byte goes through rclone; ferryman drives rclone's remote-control (rc) API over a unix socket.
-- **Deploy itself.** It needs Linux, FUSE for mounts, and writable runtime/cache/state directories. [Deployment](Deployment) covers a venv under systemd, the Docker image (Python, a pinned rclone and FUSE included) with a Compose file, and notes for Proxmox and Talos; Kubernetes manifests are out of scope.
+- **Deploy itself.** It needs Linux, FUSE for mounts, and writable runtime/cache/state directories. [Deployment](Deployment) covers a venv under systemd, the Docker image (Python, a pinned rclone and FUSE included) with a Compose file, Kustomize manifests for Kubernetes (tested on Talos), and notes for Proxmox. Packaging for distributions is out of scope.
 - **Union filesystems.** mergerfs or similar layers over a staging directory and a mount are yours to set up; ferryman only owns its mount paths.
 
 ### Design choices worth knowing up front

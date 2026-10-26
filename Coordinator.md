@@ -24,7 +24,7 @@ pools:
     keys: [sa-01@proj.iam.gserviceaccount.com, sa-02@proj.iam.gserviceaccount.com]
 agents:
   pve-node-01: {token_sha256: 3f1c..., pools: [uploads]}
-  talos:       {token_sha256: 9a0e..., pools: [uploads]}
+  talos-01:    {token_sha256: 9a0e..., pools: [uploads]}   # one per node, also for a DaemonSet
 ```
 
 Pools are defined exactly like an agent's local pools (see [Key Pools and Rotation](Key-Pools-and-Rotation)). Each agent may lease only the pools listed for it. Full field reference in [In-Depth Configuration](In-Depth-Configuration#coordinator-config).

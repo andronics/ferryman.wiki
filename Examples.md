@@ -136,12 +136,12 @@ transfers:
 ```yaml
 hostname: null                       # FERRYMAN_HOSTNAME comes from spec.nodeName
 coordinator:
-  url: https://ferryman.example.org
-  token_file: /etc/ferryman/token    # a Secret mounted read-only
+  url: http://ferryman-coordinator:8470   # the coordinator's Service
+  token_file: /run/secrets/ferryman/token # this node's token, copied in by the init container
 paths:
   cache: /var/cache/ferryman         # a hostPath on the node's fast disk
 api:
-  listen: {host: 0.0.0.0, port: 9470}
+  listen: {host: 0.0.0.0, port: 8470}
 notify:
   webhook: {url: http://alert-relay.monitoring.svc:8080/ferryman}
 pools:
@@ -151,7 +151,7 @@ units:
     drive_id: 0AMN8oIdNrZNRUk9PVA
     pool: uploads
     mounts:
-      - path: /var/lib/drive/media-tv      # a hostPath volume, Bidirectional propagation
+      - path: /var/lib/drive/media-tv      # under the Bidirectional hostPath /var/lib/drive
   media-movies:
     drive_id: 0AEbxk2Vfh8qZUk9PVA
     pool: uploads
@@ -159,7 +159,7 @@ units:
       - path: /var/lib/drive/media-movies
 ```
 
-Each mount path is its own hostPath volume in the pod, outside `/var/lib/ferryman` (`paths.state`). See [Deployment → Talos](Deployment#talos--kubernetes) for the pod shape.
+This is `contrib/k8s/agent/config.yaml` with a second unit. Mount paths go under `/var/lib/drive`, the DaemonSet's Bidirectional hostPath, never under `/var/lib/ferryman` (`paths.state`); the media apps mount `/var/lib/drive` with `HostToContainer`. See [Deployment → Talos](Deployment#talos--kubernetes).
 
 ### Serving a drive without FUSE
 
