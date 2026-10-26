@@ -22,7 +22,11 @@ units:
 | `uid`, `gid` | `defaults.uid/gid` | Owner shown for files in the mount, and owner of mount directories ferryman creates. |
 | `cache_max_size` | `defaults.cache_max_size` (10G) | `--vfs-cache-max-size` for this mount. |
 | `warm` | `defaults.warm` (true) | Load the whole directory tree after start — see [Warm-up](#warm-up). |
-| `mount_args` | `[]` | Extra arguments appended to `rclone mount`. |
+| `buffer_size` | `defaults.buffer_size` (16M) | `--buffer-size`: in-memory read-ahead per open file. See [Read settings](#read-settings). |
+| `vfs_cache_mode` | `defaults.vfs_cache_mode` (full) | `--vfs-cache-mode`: `off`, `minimal`, `writes` or `full`. |
+| `vfs_read_chunk_size` | `defaults.vfs_read_chunk_size` (128M) | `--vfs-read-chunk-size`: size of each ranged read from the remote. |
+| `vfs_read_ahead` | `defaults.vfs_read_ahead` (0) | `--vfs-read-ahead`: extra on-disk read-ahead; `full` cache mode only. |
+| `mount_args` | `[]` | Extra arguments appended to `rclone mount`. They come last, so a flag here overrides one ferryman sets (rclone takes the last value of a repeated flag); prefer the settings above, which are validated and show in status. |
 
 Unit names must match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`.
 
@@ -37,18 +41,44 @@ rclone mount media-tv: /pool/remote/media/tv \
   --rc --rc-addr unix://<runtime>/units/media-tv/rc.sock --rc-no-auth \
   --allow-non-empty --allow-other --default-permissions --umask 002 \
   --buffer-size 16M --dir-cache-time 1000h --poll-interval 15s \
-  --vfs-cache-mode full --vfs-cache-max-age 336h --vfs-cache-max-size 150G \
+  --vfs-cache-mode full --vfs-read-chunk-size 128M --vfs-read-ahead 0 \
+  --vfs-cache-max-age 336h --vfs-cache-max-size 150G \
   --vfs-cache-poll-interval 5m --vfs-cache-min-free-space 100G \
   [--uid ... --gid ...] [mount_args...]
 ```
 
 These flags are carried over from `remote`, where they were tuned against real library scanners:
 
-- **Small read buffer, no `--vfs-read-ahead`.** Scanners open every video just to probe its header; a large read-ahead downloads that window into the cache on every open. At 256M+256M that churned ~600G through a 64G cache in under three days.
+- **Small read buffer, no `--vfs-read-ahead`** (the [read settings](#read-settings)' defaults). Scanners open every video just to probe its header; a large read-ahead downloads that window into the cache on every open. At 256M+256M that churned ~600G through a 64G cache in under three days.
 - **`--dir-cache-time 1000h`.** The directory cache is in memory and `--poll-interval 15s` keeps it correct, so expiry would only make directories cold again after a warm-up.
 - **`--vfs-cache-max-size` is per mount**, so it doesn't bound total disk use; `--vfs-cache-min-free-space` (`defaults.cache_min_free_space`, 100G) guards the shared cache disk.
 
 For `drive` units the remote also gets `scope = drive`, a `chunk_size` (the active [tuning profile](Upload-Tuning)'s, else `128M`: Drive charges a round trip per chunk, and at the 8M default a stream idled half the time; `options.chunk_size` overrides both — give it a suffix, a bare number is KiB to rclone) and `stop_on_upload_limit = true` (the daily cap becomes a fatal error ferryman can see, instead of hours of silent retries).
+
+### Read settings
+
+How a mount reads is four settings, set in `defaults` for every mount and overridable per unit:
+
+```yaml
+defaults:
+  buffer_size: 16M            # these four are the built-ins
+  vfs_cache_mode: full
+  vfs_read_chunk_size: 128M
+  vfs_read_ahead: "0"
+units:
+  media-music:                # many small random reads
+    drive_id: 0AD...
+    mountpoint: media/music
+    pool: uploads
+    buffer_size: "0"          # no in-memory read-ahead
+    vfs_read_chunk_size: 4M   # small ranged reads instead of 128M ones
+```
+
+The built-ins suit media libraries that are streamed and scanned. They don't suit a unit whose readers make many small random reads (music tags, photo thumbnails, archives read piecemeal): there the 16M buffer and `full` cache mode fetched about seven times the bytes actually read. For such a unit, start with `buffer_size: "0"` and a smaller `vfs_read_chunk_size`, and measure. `vfs_cache_mode: writes` stops reads landing in the cache altogether, at the cost of cached re-reads.
+
+- **Sizes need a suffix** (`4M`, `1G`); only `0` may go without. rclone reads a bare number as KiB, so `16777216` would mean 16G — it's rejected at load.
+- `vfs_read_ahead` above `0` is rejected unless the unit's cache mode is `full`, the only mode that uses it, and read settings on a `mount: false` unit are rejected too.
+- `ferryman status` lists every unit whose read settings differ from the built-ins, with where each value comes from (`unit` or `defaults`); `/v1/status` carries all four for every mount under `read`.
 
 ### Transfer-only units
 

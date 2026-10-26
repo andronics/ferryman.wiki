@@ -42,7 +42,11 @@ curl --unix-socket /run/ferryman/api.sock http://ferryman/v1/status
 {"unit": "media-tv", "state": "ready", "since": 1792886850.4, "pid": 103426,
  "key": "sa-02@proj.iam.gserviceaccount.com", "pool": "uploads",
  "mount": "/pool/remote/media/tv", "restarts": 1, "last_error": null,
- "warm": {"state": "done", "started": 1792886851.0, "finished": 1792886915.2, "error": null}}
+ "warm": {"state": "done", "started": 1792886851.0, "finished": 1792886915.2, "error": null},
+ "read": {"buffer_size": {"value": "16M", "source": "built-in"},
+          "vfs_cache_mode": {"value": "full", "source": "built-in"},
+          "vfs_read_chunk_size": {"value": "4M", "source": "unit"},
+          "vfs_read_ahead": {"value": "0", "source": "built-in"}}}
 ```
 
 **A transfer in `/v1/status`:**

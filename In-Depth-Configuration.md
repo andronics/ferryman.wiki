@@ -38,6 +38,10 @@ defaults:                 # for every unit unless it says otherwise
   cache_min_free_space: 100G
   warm: true
   dir_mode: 0775
+  buffer_size: 16M                # mount read settings (see Units)
+  vfs_cache_mode: full
+  vfs_read_chunk_size: 128M
+  vfs_read_ahead: "0"
 tuning:                   # see Upload Tuning
   budget: 32G
   probe_bytes: 2G
@@ -108,6 +112,10 @@ See [Notifications](Notifications#configuring-delivery).
 | `cache_min_free_space` | `100G` | `--vfs-cache-min-free-space` for every mount |
 | `warm` | `true` | Warm the dir cache after each start |
 | `dir_mode` | `0775` | Mode of mount dirs ferryman creates. YAML octal: `0775`, `02775`. |
+| `buffer_size` | `16M` | `--buffer-size` for every mount: in-memory read-ahead per open file |
+| `vfs_cache_mode` | `full` | `--vfs-cache-mode`: `off`, `minimal`, `writes`, `full` |
+| `vfs_read_chunk_size` | `128M` | `--vfs-read-chunk-size`: size of each ranged read |
+| `vfs_read_ahead` | `0` | `--vfs-read-ahead`, `full` mode only. Sizes need a suffix (a bare number is KiB to rclone). Each is overridable per unit; see [Units](Units#read-settings). |
 
 #### `tuning`
 
@@ -130,6 +138,7 @@ See [Notifications](Notifications#configuring-delivery).
 Field-by-field in [Key Pools and Rotation](Key-Pools-and-Rotation#defining-a-pool), [Units](Units#defining-a-unit) and [Transfers](Transfers#defining-a-transfer). Cross-checks at load:
 
 - A unit's `pool` must exist; `drive` units need one.
+- Read sizes need a suffix; `vfs_read_ahead` needs `vfs_cache_mode: full`; read settings only on mount units.
 - Mount units can't share a `mountpoint`.
 - A transfer's `unit` must exist; `schedule` (and `tuning.schedule`) must be a valid cron expression.
 - `allow_empty`/`max_delete` only with `mode: sync`; a sync's `dest` may only use weekly time placeholders.
