@@ -1,14 +1,22 @@
-ferryman doesn't ship images or manifests; it assumes Linux, Python ≥ 3.13, FUSE, a pinned rclone ≥ 1.75 on `PATH`, and writable runtime/cache/state directories. This page covers the supported path — a venv under systemd — and what's known about Proxmox and Talos.
+ferryman runs two ways: from a venv under systemd, or from the [Docker image](#docker) (`ghcr.io/andronics/ferryman`), which bundles Python, a pinned rclone and FUSE. Either way it needs Linux, FUSE for mounts, and writable runtime/cache/state directories. This page covers both, and what's known about Proxmox and Talos. No Kubernetes manifests ship.
+
+| Way | Good for |
+|-----|----------|
+| [Venv under systemd](#install-into-a-venv) | A host or LXC you manage: Proxmox nodes, a NAS. The most tested path. |
+| [Docker / Compose](#docker) | Hosts that already run containers; no Python or rclone to install. |
+| [Talos / Kubernetes](#talos--kubernetes) | A privileged DaemonSet with the same image. |
 
 ### Requirements
 
 | Need | Why |
 |------|-----|
-| rclone ≥ 1.75 | Distribution packages are far older (Debian: 1.60). Install the upstream binary and pin it. |
+| rclone ≥ 1.75 | Distribution packages are far older (Debian: 1.60). Install the upstream binary and pin it. The image ships one. |
 | FUSE 3 (`/dev/fuse`, `fusermount3`) | Units with mounts (not needed for units that only transfer or [serve](Serving)) |
 | Root (or `CAP_SYS_ADMIN` + `/dev/fuse`) | Mounting; the kernel bind mounts behind `read_only` mounts (root only); creating mount directories |
 | `stat`, `fusermount3`/`umount`, `mount` on `PATH` | Health probes, stale-mount cleanup, read-only binds |
 | A tmpfs `paths.runtime` | Sockets and leased keys; `/run/ferryman` by default |
+
+The image has everything in the table but the root and `/dev/fuse`, which the container gets from `privileged: true`.
 
 ### Install into a venv
 
@@ -95,16 +103,86 @@ curl -s 127.0.0.1:8470/healthz
 
 Run it close to Traefik: the same host or LXC is ideal, bound to `127.0.0.1`. See [Coordinator](Coordinator#behind-traefik) and [Security](Security#coordinator).
 
+### Docker
+
+The image is `ghcr.io/andronics/ferryman`, for `linux/amd64` and `linux/arm64`: Python 3.13, ferryman, rclone 1.75.2 (pinned, checksum-verified) and `fuse3`. One image runs either the agent or the coordinator:
+
+| Tag | Points at |
+|-----|-----------|
+| `latest` | The newest release |
+| `0.2.0`, `0.2` | A release, and the newest release of that minor version |
+| `edge` | `main` |
+
+Pin a version (`0.2.0`) in production: a minor release can change the config (0.2 [removed `roots`](#upgrading)).
+
+#### Docker Compose
+
+[`docker-compose.yml`](https://github.com/andronics/ferryman/blob/main/docker-compose.yml) in the repo runs the agent, and the coordinator under a profile:
+
+```yaml
+services:
+  ferryman:
+    image: ghcr.io/andronics/ferryman:0.2.0
+    container_name: ferryman
+    restart: unless-stopped
+    command: ["agent"]
+    privileged: true                  # FUSE, and the bind mounts behind read_only mounts
+    network_mode: host                # servers and api.listen bind on the host
+    init: true                        # reap rclone's helpers
+    stop_grace_period: 90s            # units unmount in parallel
+    volumes:
+      - /etc/ferryman:/etc/ferryman:ro                # config.yaml, keys, secrets
+      - /var/lib/ferryman:/var/lib/ferryman           # paths.state
+      - /var/cache/ferryman:/var/cache/ferryman       # paths.cache
+      - /var/log/ferryman:/var/log/ferryman           # paths.logs
+      - type: bind                                    # mount paths' parent
+        source: /pool/google
+        target: /pool/google
+        bind: {propagation: rshared}
+      - /pool/ceph/staging:/pool/ceph/staging         # transfer sources
+    tmpfs:
+      - /run/ferryman:mode=0700                       # paths.runtime
+    environment:
+      FERRYMAN_HOSTNAME: pve-01       # {hostname}: the host, not the container id
+      TZ: Europe/London               # cron schedules and time placeholders
+```
+
+```bash
+docker compose up -d
+docker exec ferryman ferryman verify
+docker exec ferryman ferryman status
+docker compose --profile coordinator up -d       # the coordinator too
+```
+
+- **Same paths inside and out.** Bind every mount path's parent and every transfer source at the path the config names, so one config is valid on both sides and in `verify`.
+- **`rshared` is what makes mounts visible.** A FUSE mount (or `read_only` bind) made inside the container reaches the host, and other containers, only through a shared bind of its parent. The host side must be a shared mount, which it is under systemd (`findmnt -o TARGET,PROPAGATION /pool/google` shows `shared`). Consumer containers bind the same directory with `rslave`.
+- **Privileged.** FUSE alone needs `cap_add: [SYS_ADMIN]`, `devices: [/dev/fuse]` and `security_opt: [apparmor:unconfined]`, but the kernel bind mounts behind `read_only` mounts can need more under a strict seccomp or AppArmor policy. `privileged: true` covers both.
+- **Host network.** [Servers](Serving) and `api.listen` bind on the host as their `addr` says; an FTP server's whole `passive_port` range must be reachable, which port mappings make awkward.
+- **The agent runs as root** in the container, as under systemd. Units' `uid`/`gid` set who owns the files in a mount.
+- **The CLI runs inside**: `docker exec ferryman ferryman <command>`. The API socket is in the container's `/run/ferryman`.
+- **Health check:** the image's `HEALTHCHECK` runs `ferryman status`, which succeeds once the agent's API answers.
+- **Stopping:** `docker stop` sends SIGTERM; the agent stops its servers, unmounts in parallel and exits. A killed container leaves dead FUSE endpoints on the host; the next start detaches them before mounting.
+- **Timezone.** Cron schedules and time [placeholders](Placeholders) use local time: set `TZ`, or the container runs in UTC.
+
+#### The coordinator in Docker
+
+`command: ["coordinator"]` with `/etc/ferryman/coordinator.yaml` mounted. It needs no root: the image starts it as root only to give its state directory (`/var/lib/ferryman-coordinator`) to `PUID:PGID` (default `1000:1000`, the image's `ferryman` user) with mode 0700, then drops to that user. Started with `--user` or a Kubernetes `runAsUser`, it runs as that user and leaves ownership alone.
+
+- The config must `listen` on `0.0.0.0` inside the container; publish the port on `127.0.0.1` for Traefik on the same host (`127.0.0.1:8470:8470`).
+- The key files must be readable by `PUID:PGID`.
+- If the config sets another `state:`, set `FERRYMAN_COORDINATOR_STATE` to it so its ownership is fixed at start.
+- Its health check is `GET /healthz` (the compose file overrides the image's agent check).
+
 ### Proxmox VE
 
-- Run the agent on the node itself (or in a privileged LXC with `/dev/fuse` passed through) under systemd as above.
+- Run the agent on the node itself (or in a privileged LXC with `/dev/fuse` passed through) under systemd as above. The node has no Docker; inside a VM or LXC that runs Docker, the image works as above.
 - Replace Debian's rclone with a pinned upstream binary.
 - Backups are `sync` or `copy` transfers on a unit without mounts, with `dest: proxmox/{hostname}/...` so one config serves every node. Schedule the transfer after vzdump's window, and `exclude` vzdump's in-progress files. See [Examples](Examples#proxmox-backups-on-every-node).
 - With several nodes sharing keys, use the [coordinator](Coordinator): one rotation state, and claims that stop two nodes' syncs from overlapping.
 
 ### Talos / Kubernetes
 
-No manifests ship yet. A spike (`spike/talos-fuse.yaml` in the repo) established what works on Talos:
+No manifests ship; the [image](#docker) is the one to run. A spike (`spike/talos-fuse.yaml` in the repo) established what works on Talos:
 
 - **FUSE works in a privileged pod.**
 - **`/var/mnt` is read-only to the kubelet; use a hostPath under `/var/lib`** (e.g. `/var/lib/ferryman`).
@@ -114,6 +192,8 @@ No manifests ship yet. A spike (`spike/talos-fuse.yaml` in the repo) established
 Shape of an agent DaemonSet, from those findings:
 
 ```yaml
+image: ghcr.io/andronics/ferryman:0.2.0
+args: ["agent"]
 securityContext: {privileged: true}                # FUSE, and root for read_only binds
 env:
   - name: FERRYMAN_HOSTNAME                        # {hostname} = the node, not the pod
@@ -122,10 +202,12 @@ volumeMounts:                                      # one per mount path, Bidirec
   - {name: media-tv, mountPath: /var/lib/drive/media-tv, mountPropagation: Bidirectional}
   - {name: media-movies, mountPath: /var/lib/drive/media-movies, mountPropagation: Bidirectional}
   - {name: cache, mountPath: /var/cache/ferryman}
+  - {name: config, mountPath: /etc/ferryman, readOnly: true}   # a Secret: config.yaml
 volumes:
   - {name: media-tv, hostPath: {path: /var/lib/drive/media-tv, type: DirectoryOrCreate}}
   - {name: media-movies, hostPath: {path: /var/lib/drive/media-movies, type: DirectoryOrCreate}}
   - {name: cache, hostPath: {path: /var/cache/ferryman, type: DirectoryOrCreate}}
+  - {name: config, secret: {secretName: ferryman-config}}
 ```
 
 - **One volume per mount path**, each with `mountPropagation: Bidirectional`, so the FUSE mount (or read-only bind) made inside the pod shows on the node. The units list the same paths under `mounts:`. Consumer pods mount the hostPath with `HostToContainer`.
@@ -135,8 +217,41 @@ volumes:
 
 Turn `api.listen` on for `/readyz` as the readiness probe, use the [webhook](Notifications#webhook) for alerts (pods have no MTA), and coordinator pools so no key file is ever stored in the cluster.
 
+### Upgrading
+
+- **Venv:** pull, re-run the two `uv` commands from [Install into a venv](#install-into-a-venv), then `systemctl restart ferryman`.
+- **Docker:** change the image tag, then `docker compose pull`, `docker compose run --rm ferryman verify` (the new version against your config, with the same binds, so the path checks see your directories), and `docker compose up -d`. Mounts drop for a few seconds while the container restarts.
+- **Check the release notes** ([Releases](https://github.com/andronics/ferryman/releases)) before a minor version: while ferryman is 0.x, a minor release can change the config. For a venv, run `verify` from a checkout of the new tag before restarting.
+
+#### 0.1 to 0.2
+
+`roots`, a unit's `mountpoint` and `mount: false` are gone, and transfers need a `source`. The old keys fail at load with a message saying what replaces them:
+
+```yaml
+# 0.1
+roots: {local: /pool/local, remote: /pool/google}
+units:
+  media-tv: {drive_id: 0AAA..., pool: uploads, mountpoint: media/tv}
+  backups: {drive_id: 0ACC..., pool: uploads, mountpoint: backups, mount: false}
+transfers:
+  media-tv: {unit: media-tv, mode: move}
+
+# 0.2
+units:
+  media-tv:
+    drive_id: 0AAA...
+    pool: uploads
+    mounts: [{path: /pool/google/media/tv}]       # roots.remote + mountpoint
+  backups: {drive_id: 0ACC..., pool: uploads}     # no mounts: transfer-only
+transfers:
+  media-tv: {unit: media-tv, mode: move, source: /pool/local/media/tv}   # roots.local + mountpoint
+```
+
+ferryman no longer creates a mount path's parents, so they must exist; `verify` checks that and the other [path rules](Units#mount-paths). A mount path under `paths.state` (`/var/lib/ferryman`), as the old Talos example had, now fails those checks: move it, e.g. to `/var/lib/drive/<unit>`.
+
 ### See Also
 
 - [Quick Start](Quick-Start) — a first run before any of this
 - [In-Depth Configuration](In-Depth-Configuration#paths) — what lives where
 - [Security](Security)
+- [Serving](Serving) — ports in containers

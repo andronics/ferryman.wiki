@@ -106,4 +106,4 @@ Not live: restart the agent (`systemctl restart ferryman`). Mounts drop for a fe
 
 #### Q: Does it run on Talos / Kubernetes?
 
-Yes, in a privileged pod with a hostPath under `/var/lib` and bidirectional mount propagation — verified by a spike. No manifests ship yet; see [Deployment](Deployment#talos--kubernetes).
+Yes, in a privileged pod running the `ghcr.io/andronics/ferryman` image, with a hostPath under `/var/lib` and bidirectional mount propagation — verified by a spike. No manifests ship; see [Deployment](Deployment#talos--kubernetes) for the DaemonSet's shape.
