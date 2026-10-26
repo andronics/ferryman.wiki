@@ -94,7 +94,7 @@ Every `/v1/` route needs `Authorization: Bearer <token>` (see [Coordinator](Coor
 | GET | `/v1/pools` | | Descriptions of the pools this agent may use |
 | GET | `/v1/pools/{pool}` | | One pool's description |
 | GET | `/v1/pools/{pool}/lease` | | `{pool, key, epoch, size, credentials}` |
-| POST | `/v1/pools/{pool}/exhausted` | `{"expected": "<key>"}` | A lease on the key to move to (no-op if already past `expected`) |
+| POST | `/v1/pools/{pool}/exhausted` | `{"expected": "<key>"}` | A cap hit on `expected`: marks it exhausted and returns a lease on the key to move to (no-op if already past it). Without `expected`, a rotation by hand: nothing is marked |
 | GET | `/v1/pools/{pool}/watch` | `?epoch=N` | A lease, as soon as the epoch differs from `N` or after `watch_timeout` |
 | GET | `/v1/claims` | | Every agent's granted claims |
 | PUT | `/v1/claims` | `[{transfer, target, dest, mode}]` | `{accepted: [...], conflicts: [{transfer, owner, owner_transfer}]}` — replaces this agent's claims |
@@ -104,7 +104,7 @@ Every `/v1/` route needs `Authorization: Bearer <token>` (see [Coordinator](Coor
 | DELETE | `/v1/tune-lock/{uplink}` | | Releases this agent's lock |
 | POST | `/v1/commands/{id}` | `{"ok": bool, ...}` | Records a command's result |
 
-**Status codes:** 401 missing/unknown token, 403 pool not allowed for this agent, 404 unknown pool/command, 409 every key exhausted (with `frees_at`, a Unix timestamp), 500 a pool error such as an unreadable key file.
+**Status codes:** 401 missing/unknown token, 403 pool not allowed for this agent, 404 unknown pool/command, 409 every key exhausted (with `frees_at`, a Unix timestamp) or a rotation by hand with no other usable key, 500 a pool error such as every key file being bad.
 
 **UI routes** (only with `ui.enabled`; need the auth proxy's user header; POSTs also need `X-Ferryman-UI: 1`):
 
@@ -116,7 +116,7 @@ Every `/v1/` route needs `Authorization: Bearer <token>` (see [Coordinator](Coor
 | POST | `/ui/api/agents/{agent}/units/{name}/restart` | | Queues a restart command |
 | POST | `/ui/api/agents/{agent}/transfers/{name}/run` | `{"dry_run": false}` | Queues a run command |
 | POST | `/ui/api/agents/{agent}/tune` | `{"apply": null}` | Queues a tune command |
-| POST | `/ui/api/pools/{pool}/rotate` | | Rotates a shared pool now |
+| POST | `/ui/api/pools/{pool}/rotate` | | Rotates a shared pool to its next usable key now; the current key keeps its quota |
 
 Commands go only to units and transfers the agent has reported. See [Web UI](Web-UI).
 

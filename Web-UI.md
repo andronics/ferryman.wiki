@@ -18,17 +18,17 @@ Agents report to it on their own (every `coordinator.report_interval`, 15s by de
   - **Upload tuning**: the [profile](Upload-Tuning) in effect and the latest one (chunk size × transfers, rate, what limited it), a running tune's progress, drift and the last failure, a **Tune** button
   - **Transfers**: mode, resolved destination, running/idle, schedule and next run, last run (files, bytes, or the error), **Run** and **Dry run** buttons
   - An agent that hasn't reported since the coordinator started says so.
-- **Key pools** — shared pools (with **Rotate**) and each agent's local pools: current key, exhausted keys and when they free, bad key files, epoch, last rotation.
+- **Key pools** — shared pools (with **Rotate**) and each agent's local pools: current key, exhausted keys and when they free, keys skipped for a bad key file, epoch, last rotation.
 - **Recent events** — merged from every agent's report, newest first.
 - **Commands** — who asked for what, on which agent, its state (`pending` → `sent` → `done`/`failed`) and result.
 
-The page refreshes every 5 seconds and follows the browser's light/dark preference. It's plain HTML and JavaScript with no build step and no external assets.
+The page refreshes every 5 seconds and follows the browser's light/dark preference. When the coordinator starts serving a different page (after an upgrade), open tabs reload themselves. It's plain HTML and JavaScript with no build step and no external assets.
 
 ### How the buttons work
 
 - **Restart / Run / Dry run** queue a command for the agent. The agent collects it on its next long poll (immediately, normally), executes it, and posts the result back. A run reports `started`; the outcome shows in the transfer's *Last run* once the next report arrives.
 - **Tune** queues a tune command the same way; the agent refuses (and the command shows `failed` with why) when it can't tune now. Probes count against the key's daily cap — the page asks first.
-- **Rotate** acts on the coordinator directly: the pool advances and every agent's watch moves its units to the new key. It burns the current key's quota window — the page asks first.
+- **Rotate** acts on the coordinator directly: the pool moves to its next usable key and every agent's watch moves its units onto it. The key it leaves keeps its quota; with no other usable key, the pool stays put and the page says why.
 
 Commands are only accepted for units and transfers the agent has reported. An agent with `coordinator.commands: false` never collects them, so its commands stay `pending`.
 

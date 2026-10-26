@@ -60,7 +60,7 @@ A scrape asks each ready unit's rclone for its stats (5s timeout each, in parall
 | Metric | Type | Description |
 |--------|------|-------------|
 | `ferryman_pool_keys` | gauge | Keys in the pool (local pools) |
-| `ferryman_pool_keys_available` | gauge | Keys not exhausted in the quota window (local pools) |
+| `ferryman_pool_keys_available` | gauge | Keys usable now: not exhausted in the quota window and with a good key file (local pools) |
 | `ferryman_pool_keys_bad` | gauge | Keys whose file is missing or invalid (local pools) |
 | `ferryman_pool_epoch` | gauge | Rotations so far |
 | `ferryman_pool_rotated_timestamp_seconds` | gauge | Last rotation (local pools) |

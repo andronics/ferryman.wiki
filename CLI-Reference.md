@@ -59,7 +59,7 @@ Generates an agent token and its sha256 for the coordinator config. See [Coordin
 | `ferryman status` | Every unit (state, since, restarts, warm-up, last error); a MOUNT section with every mount path, its unit and state (`mounted (rclone)`, `mounted (bind, ro)`, `failed: ...`); a SERVE section with every server's type, address, unit and state; read settings that differ from the built-ins; and every transfer (mode, state, next run, last run) |
 | `ferryman stats [PATTERN]` | Live rclone stats per ready unit: speed, bytes, files, errors, last error |
 | `ferryman jobs [PATTERN]` | rc jobs running inside each unit's process (transfers, warm-ups) |
-| `ferryman pool` | Every pool's keys: current, exhausted until when, key file ok |
+| `ferryman pool` | Every pool's keys: current, exhausted until when, key file ok (a bad one is skipped) |
 | `ferryman events [--limit N]` | Recent [events](Notifications) — failures, recoveries, rotations — newest last (default 50) |
 | `ferryman health` | Runs the [health check](Health-and-Supervision#the-health-check) now and prints each unit's verdict, including any mount re-made or server restarted in place |
 
@@ -71,7 +71,7 @@ Generates an agent token and its sha256 for the coordinator config. See [Coordin
 |---------|--------------|
 | `ferryman run TRANSFER [--dry-run] [--no-wait]` | Run a transfer now. `--dry-run` sets rclone's DryRun; `--no-wait` returns once started. Exits 1 if the run fails. `ferryman sync` is a hidden alias. |
 | `ferryman restart UNIT` | Restart a unit's rclone process, with all its mounts and servers |
-| `ferryman rotate POOL` | Mark the pool's current key exhausted and move every running unit to the next. Burns that key's quota window. |
+| `ferryman rotate POOL` | Move the pool to its next usable key and every running unit onto it. The key it leaves keeps its quota; fails if no other key is usable. |
 | `ferryman tune [--unit U] [--dry-run] [--apply\|--suggest] [--no-wait]` | [Measure upload throughput](Upload-Tuning) and store a profile; apply it with `--apply` (default: `tuning.apply`). `--dry-run` prints the probe plan and the most it could upload. Probes count against the key's daily cap. |
 | `ferryman tune --use-latest` | Apply the latest stored profile without probing |
 | `ferryman tune --show` | The latest and active profiles, a running tune's progress, and each unit's chunk size and transfer's transfers/checkers with where they come from |

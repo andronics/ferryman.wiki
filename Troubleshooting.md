@@ -109,6 +109,9 @@ Every key hit the daily cap within `quota_window`. Uploads resume once the first
 
 #### Issue: Key file errors in `verify` or `ferryman pool` shows `BAD`
 
+The pool skips a key with a bad file until the file is fixed; it's re-read on every check, so no restart is needed. When every file is bad, uploads fail with `no usable key: every key file is bad`.
+
+
 - `key file missing`: the file must be `<keys_dir>/<client_email>.json`.
 - `unreadable key file ...`: the file isn't JSON — often it's still git-crypt encrypted. Unlock the repository on that host.
 - `is not a service-account key for <key>`: the file's `client_email` doesn't match its name, or `type` isn't `service_account`.

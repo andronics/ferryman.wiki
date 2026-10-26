@@ -22,7 +22,7 @@ pools:
 
 A single-key pool works but never rotates; a cap hit then simply fails the transfer.
 
-Every key file is checked before rclone sees it: it must parse as JSON with `type: service_account` and a `client_email` matching its name. An encrypted (git-crypt), truncated or misnamed file fails `ferryman verify` and shows as `BAD` in `ferryman pool`.
+Every key file is checked before rclone sees it: it must parse as JSON with `type: service_account` and a `client_email` matching its name. An encrypted (git-crypt), truncated or misnamed file fails `ferryman verify`, shows as `BAD … skipped` in `ferryman pool`, and is **skipped**: the pool never rotates or settles onto it. Files are re-read on every check, so a fixed file is back in rotation without a restart. If the current key's file goes bad, the pool moves to the next good key.
 
 ### The cap, exactly
 
@@ -37,11 +37,13 @@ Two places watch for it:
 
 When eight parallel uploads hit the cap together, the pool must advance once. Every report carries the key it was using (`expected`); if the pool has already moved past that key, the report is a no-op that returns the current key. The same rule holds across hosts on a coordinator pool.
 
-Advancing marks the current key exhausted with a timestamp, then picks the **next available key after it, wrapping around** — so a pool is consumed in order rather than always restarting from the top. A key becomes available again `quota_window` seconds after it was marked. When every key is exhausted, the pool reports when the earliest frees:
+A cap hit marks the key exhausted with a timestamp, then picks the **next available key after it, wrapping around** — so a pool is consumed in order rather than always restarting from the top. *Available* means not exhausted and with a good key file. A key becomes available again `quota_window` seconds after it was marked. When every key is exhausted, the pool reports when the earliest frees:
 
 ```
 pool uploads: every key is exhausted; earliest frees at 2026-10-26 03:14:07
 ```
+
+When no key is exhausted but every key file is bad, the error says so instead: `pool uploads: no usable key: every key file is bad`.
 
 ### Switching keys live
 
@@ -67,13 +69,16 @@ uploads (window 86400s, epoch 3)
     sa-01@proj.iam.gserviceaccount.com                                 ok   exhausted, frees 2026-10-26 03:14:07
   * sa-02@proj.iam.gserviceaccount.com                                 ok   available
     sa-03@proj.iam.gserviceaccount.com                                 ok   available
+    sa-04@proj.iam.gserviceaccount.com                                 BAD  skipped
 ```
 
 ```bash
-ferryman rotate uploads      # mark the current key exhausted and move on
+ferryman rotate uploads      # move to the next usable key
 ```
 
-A manual rotation burns the current key's quota window. On a pool nobody has used yet it moves past the first key, not onto it.
+A manual rotation is not a cap hit: the key it leaves keeps its quota and stays available, so rotating by hand costs nothing. If no other key is usable, the pool stays where it is and the command fails with `no other usable key; staying on <key>`. On a pool nobody has used yet it moves past the first key, not onto it.
+
+If you rotate because a key really is capped and ferryman missed it, that key comes round again in turn; its next upload hits the cap, which marks it exhausted and moves on.
 
 ### Local or shared?
 
