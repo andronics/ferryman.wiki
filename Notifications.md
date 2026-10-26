@@ -21,7 +21,6 @@ An agent emits these:
 | `transfer.failed` | error | A transfer run failed (dry runs excluded) |
 | `transfer.recovered` | info (recovery) | A failing transfer succeeded |
 | `pool.rotated` | info | A pool moved to its next key (from this agent's cap hit or `rotate`) |
-| `pool.exhausted` | error | Every key in a pool has hit the cap, as this agent found on a cap hit |
 | `controller.unreachable` | warning | A lease or watch on the controller failed. Delivered once the controller is back. |
 | `controller.recovered` | info (recovery) | The controller answers again |
 | `tune.failed` | error | An [upload tune](Upload-Tuning) failed (probe process died, cap hit, runaway memory) |
@@ -99,8 +98,8 @@ notify:
 |------|-------|---------|-|
 | `smtp` | `host` | *(required)* | |
 | | `port` | `587` | |
-| | `starttls` | `true` | STARTTLS on a plain connection |
-| | `ssl` | `false` | TLS from the start (465). Set `starttls: false` with it: they're alternatives. |
+| | `starttls` | on, unless `ssl` | STARTTLS on a plain connection (587) |
+| | `ssl` | `false` | TLS from the start (465); `starttls` then defaults off. Setting both is refused. |
 | | `user`, `pass_file` | — | Together. The password is read from the file at each send. |
 | | `from` | *(required)* | |
 | | `to` | *(required)* | List of addresses |
