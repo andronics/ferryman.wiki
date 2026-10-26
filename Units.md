@@ -76,6 +76,7 @@ units:
 
 The built-ins suit media libraries that are streamed and scanned. They don't suit a unit whose readers make many small random reads (music tags, photo thumbnails, archives read piecemeal): there the 16M buffer and `full` cache mode fetched about seven times the bytes actually read. For such a unit, start with `buffer_size: "0"` and a smaller `vfs_read_chunk_size`, and measure. `vfs_cache_mode: writes` stops reads landing in the cache altogether, at the cost of cached re-reads.
 
+- **`vfs_cache_mode: off`** streams reads straight from Drive with nothing on disk. Writes then have to be sequential, whole-file ones: apps that seek while writing or save in place get errors, and a failed upload (the daily cap included) fails the write instead of retrying. A bare `off` is YAML for `false`; ferryman reads it as `off`.
 - **Sizes need a suffix** (`4M`, `1G`); only `0` may go without. rclone reads a bare number as KiB, so `16777216` would mean 16G — it's rejected at load.
 - `vfs_read_ahead` above `0` is rejected unless the unit's cache mode is `full`, the only mode that uses it, and read settings on a `mount: false` unit are rejected too.
 - `ferryman status` lists every unit whose read settings differ from the built-ins, with where each value comes from (`unit` or `defaults`); `/v1/status` carries all four for every mount under `read`.
