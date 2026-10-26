@@ -10,7 +10,7 @@ That's how the rule "the drive-wide key never enters Kubernetes" can be kept wit
 
 ### The agent
 
-- **Runs as root.** It mounts FUSE filesystems (`/dev/fuse`, `CAP_SYS_ADMIN`), makes the kernel bind mounts behind `read_only` mounts, and creates mount directories. `contrib/ferryman.service` has no sandboxing; a hardened unit hasn't been tested.
+- **Runs as root.** It mounts FUSE filesystems (`/dev/fuse`, `CAP_SYS_ADMIN`), makes the kernel bind mounts behind `read_only` mounts, and creates mount directories. `contrib/systemd/ferryman.service` has no sandboxing; a hardened unit hasn't been tested.
 - **Mount paths are checked** before the agent starts: never on or under a system directory, never over ferryman's own paths, never inside another mount ([rules](Units#mount-paths)). Only a mount's last directory is created, so a typo can't build a tree at `/`.
 - **`allow_other`** (the default) lets every local user reach a mount, subject to the files' mode bits with `default_permissions` (also the default). Set `allow_other: false` on a path only root should use. A `read_only` mount refuses writes in the kernel, root's included.
 - **Control socket** `<paths.runtime>/api.sock`, mode `api.socket_mode` (0660), inside the runtime directory ferryman creates 0700 — in practice root-only. Anyone who can reach it can restart units, run transfers, rotate pools and throttle.

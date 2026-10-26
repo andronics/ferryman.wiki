@@ -36,7 +36,7 @@ Upgrade by pulling and re-running the last two commands, then `systemctl restart
 
 ### The agent under systemd
 
-`contrib/ferryman.service`:
+`contrib/systemd/ferryman.service`:
 
 ```ini
 [Unit]
@@ -61,7 +61,7 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-install -Dm644 contrib/ferryman.service /etc/systemd/system/ferryman.service
+install -Dm644 contrib/systemd/ferryman.service /etc/systemd/system/ferryman.service
 # Set RequiresMountsFor= to the filesystems holding mount parents, sources and paths.cache.
 ferryman -c /etc/ferryman/config.yaml verify
 systemctl daemon-reload && systemctl enable --now ferryman
@@ -79,10 +79,10 @@ Apps that read the mounts should order after it, e.g. `After=ferryman.service` p
 
 ### The coordinator under systemd
 
-The coordinator needs no root: it reads its config and the key files and writes its `state`. `contrib/ferryman-coordinator.service` runs it as a `ferryman` system user, sandboxed (`systemd-analyze security` rates it 1.2, "OK"):
+The coordinator needs no root: it reads its config and the key files and writes its `state`. `contrib/systemd/ferryman-coordinator.service` runs it as a `ferryman` system user, sandboxed (`systemd-analyze security` rates it 1.2, "OK"):
 
 ```bash
-install -Dm644 contrib/ferryman.sysusers /etc/sysusers.d/ferryman.conf
+install -Dm644 contrib/systemd/ferryman.sysusers /etc/sysusers.d/ferryman.conf
 systemd-sysusers                                   # creates the ferryman user and group
 
 # The user needs to read the config and keys, nothing more.
@@ -90,7 +90,7 @@ chgrp -R ferryman /etc/ferryman/coordinator.yaml /etc/ferryman/keys
 chmod 0640 /etc/ferryman/coordinator.yaml /etc/ferryman/keys/*.json
 chmod 0750 /etc/ferryman/keys
 
-install -Dm644 contrib/ferryman-coordinator.service /etc/systemd/system/ferryman-coordinator.service
+install -Dm644 contrib/systemd/ferryman-coordinator.service /etc/systemd/system/ferryman-coordinator.service
 systemctl daemon-reload && systemctl enable --now ferryman-coordinator
 curl -s 127.0.0.1:8470/healthz
 ```
@@ -117,7 +117,7 @@ Pin a version (`0.2.0`) in production: a minor release can change the config (0.
 
 #### Docker Compose
 
-[`docker-compose.yml`](https://github.com/andronics/ferryman/blob/main/docker-compose.yml) in the repo runs the agent, and the coordinator under a profile:
+[`contrib/docker/docker-compose.yml`](https://github.com/andronics/ferryman/blob/main/contrib/docker/docker-compose.yml) in the repo runs the agent, and the coordinator under a profile:
 
 ```yaml
 services:
