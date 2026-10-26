@@ -1,10 +1,10 @@
-Mount paths and a transfer's `source` and `dest` can contain placeholders, so one config can serve every node and backups can be laid out by date.
+Mount paths and a transfer's `source` and `dest` can contain placeholders, so one binding can serve every node and backups can be laid out by date. The controller checks that they're well-formed when it loads its config; each agent expands them on its own host.
 
 ### Reference
 
 | Placeholder | Allowed in | Expands to | Example |
 |-------------|-----------|------------|---------|
-| `{hostname}` | mount path, source, dest | The top-level `hostname:` key, else `$FERRYMAN_HOSTNAME`, else the system hostname | `pve-01` |
+| `{hostname}` | mount path, source, dest | The agent's `hostname:` (in its `agent.yaml`), else `$FERRYMAN_HOSTNAME`, else the system hostname | `pve-01` |
 | `{transfer}` | source, dest | The transfer's name | `pve-dump` |
 | `{unit}` | mount path, source, dest | The unit's name (for a transfer, its unit's) | `backups` |
 | `{env:NAME}` | mount path, source, dest | Environment variable `NAME` | `{env:NODE_NAME}` → `talos-w2` |
@@ -12,26 +12,34 @@ Mount paths and a transfer's `source` and `dest` can contain placeholders, so on
 | `{date}` | dest | `YYYY-MM-DD` | `2026-10-25` |
 | `{weekday}` | dest | `mon` … `sun`, whatever the locale | `sun` |
 
-The first four are **fixed**: filled in once for the agent's lifetime. The last three are **time** placeholders: filled in once per run, in the host's local time — the same clock the cron `schedule`s use.
+The first four are **fixed**: filled in once for each config the agent applies. The last three are **time** placeholders: filled in once per run, in the host's local time — the same clock the cron `schedule`s use.
 
 ```yaml
-transfers:
-  pve-dump:
-    unit: backups
-    mode: sync
-    source: /mnt/ceph/dumps/{hostname}
-    dest: proxmox/{hostname}/{weekday}
-  photos-archive:
-    unit: archive
-    mode: copy
-    source: /srv/photos
-    dest: photos/{now:%Y/%m}
 units:
-  archive:
-    drive_id: 0AFFFFFFFFFFFFFFFFF
-    pool: uploads
-    mounts:
-      - path: /pool/google/{hostname}/archive   # each node its own path
+  backups: {drive_id: 0ACZjQ8dkr0XEUk9PVA, pool: uploads}
+  archive: {drive_id: 0AFFFFFFFFFFFFFFFFF, pool: uploads}
+agents:
+  pve-01: &node
+    token_sha256: <sha256 from ferryman token>
+    units:
+      backups: {}
+      archive:
+        mounts:
+          - path: /pool/google/{hostname}/archive   # each node its own path
+    transfers:
+      pve-dump:
+        unit: backups
+        mode: sync
+        source: /mnt/ceph/dumps/{hostname}
+        dest: proxmox/{hostname}/{weekday}
+      photos-archive:
+        unit: archive
+        mode: copy
+        source: /srv/photos
+        dest: photos/{hostname}/{now:%Y/%m}
+  pve-02:
+    <<: *node                       # the same bindings and transfers
+    token_sha256: <sha256 from ferryman token>
 ```
 
 Mount paths and sources are absolute: a placeholder can't make them relative, and `..` is refused.
@@ -43,7 +51,7 @@ Mount paths and sources are absolute: a placeholder can't make them relative, an
 - Time placeholders are not allowed in `source` or mount paths, and `{transfer}` not in mount paths.
 - A literal brace is written `{{` / `}}`; a literal `%` inside `{now:...}` is `%%`.
 
-An unset `{env:NAME}` is caught when the agent starts and by `ferryman verify`, not at run time. The same checks expand every mount path and source on the host and apply the [path rules](Units#mount-paths) to the result:
+An unset `{env:NAME}` is caught by the agent when it gets a [slice](Controller#slices), which it then rejects, keeping the config it has, and by `ferryman verify`; never at run time. The same checks expand every mount path and source on the host and apply the [path rules](Units#mount-paths) to the result:
 
 ```
 [FAIL] transfer dump: {env:NODE_NAME}: $NODE_NAME is not set
@@ -65,9 +73,15 @@ dated archives
 
 The destination is expanded once when a run starts. If a cap hit forces a key rotation and a resubmit, the retry lands in the same folder even if midnight passed in between. The run's result records the `dest` it used; `status` shows what the dest would be right now.
 
-### Claims
+### Overlap checks
 
-On a [coordinator](Coordinator) pool, a transfer's claim covers the directory in front of the first time placeholder: `dumps/{hostname}/{weekday}` claims `dumps/pve-01`; `{date}/x` claims the whole drive. Fixed placeholders are expanded first, so two nodes sharing a `{hostname}` config claim different folders and never conflict.
+The controller refuses [overlapping syncs](Controller#overlapping-syncs) when it loads its config, before any agent expands a placeholder, so it works out each destination itself:
+
+- **`{hostname}` is the agent's name** in the controller's config. Name each agent after the hostname its `{hostname}` expands to (or set `hostname:` in its `agent.yaml` to match); otherwise the check compares destinations no host will actually use.
+- `{transfer}` and `{unit}` are known, and expanded.
+- **A destination is cut at `{env:...}`**, which the controller can't see, **and at the first time placeholder**, back to a whole directory. `dumps/{hostname}/{weekday}` counts as `dumps/pve-01`; `{date}/x` and `{env:SITE}/dumps` count as the whole drive.
+
+Cutting short errs on the side of a clash: an uncertain case is refused rather than allowed to delete another host's backups. Two nodes sharing one binding with `dest: proxmox/{hostname}/{weekday}` get `proxmox/pve-01` and `proxmox/pve-02`, which don't overlap.
 
 ### Hostnames in containers
 
@@ -82,5 +96,5 @@ env:
 ### See Also
 
 - [Transfers](Transfers) — modes and the sync safety rails
-- [Coordinator](Coordinator#transfer-claims) — how claims are compared
-- [Examples](Examples) — per-node backups with one config
+- [Controller](Controller#overlapping-syncs) — how destinations are compared
+- [Examples](Examples) — per-node backups with one binding

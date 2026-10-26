@@ -15,7 +15,7 @@
 - [Transfers](Transfers)
 - [Placeholders](Placeholders)
 - [Key Pools and Rotation](Key-Pools-and-Rotation)
-- [Coordinator](Coordinator)
+- [Controller](Controller)
 - [Health and Supervision](Health-and-Supervision)
 - [Upload Tuning](Upload-Tuning)
 
@@ -50,5 +50,5 @@
 - 📡 WebDAV, FTP(S), SFTP, S3, NFS and more from the same process
 - 🔄 Live key rotation on the 750G/day cap, no remount
 - 🗄️ Move, copy and sync backups with safety rails
-- 🌐 Shared coordinator for multi-host key pools
-- 📊 Metrics, mail/webhook alerts and a web UI
+- 🌐 One controller: every host's config, applied live
+- 📊 Metrics, notifications by rule and a web UI

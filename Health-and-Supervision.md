@@ -4,7 +4,7 @@ The agent supervises every unit's rclone process: it starts it, decides when it'
 
 1. Clear a stale FUSE endpoint at each mount path, if one is left from a crashed run (mounted but not answering a bounded `stat`): detach it with `fusermount3 -uz` (or `fusermount -uz`, or `umount -l`).
 2. Create the primary mount's directory if it's missing — the last directory only, owned by the unit's uid/gid; its parent must exist ([Units](Units#mount-directories)).
-3. Lease the pool's current key and write the unit's `rclone.conf` (0600).
+3. Lease the pool's current key from the controller (or use the cached lease if it's unreachable) and write the unit's `rclone.conf` (0600).
 4. Remove a leftover rc socket, then launch rclone (`rclone mount` at the primary path, or `rclone rcd` for a unit without mounts) in its own session, with output appended to `<paths.logs>/<unit>.log`. The child does not inherit `NOTIFY_SOCKET`: `rclone mount` sends `READY=1` itself, which would tell systemd ferryman was ready early.
 5. Wait until the primary mount appears in `/proc/self/mountinfo` **and** rc answers `rc/noop`. Give up after 120s.
 6. Join the other mounts, creating each directory the same way: writable ones over rc (`mount/mount`), `read_only` ones as kernel binds of the primary, dropping any bind left from the last process first. One that fails is marked `failed` and raises `mount.lost`; it doesn't stop the unit.
@@ -22,7 +22,14 @@ Any exit the agent didn't ask for — a crash, `SIGKILL`, a startup failure — 
 
 ### The health check
 
-Every `health.interval` seconds (120 by default) — or on demand with `ferryman health` — each ready unit is checked:
+Every `health.interval` seconds (120 by default) — or on demand with `ferryman health` — each ready unit is checked. `health` is set in the [controller's config](In-Depth-Configuration#controller-config) and applies to every agent:
+
+```yaml
+health:
+  interval: 120          # seconds between health checks
+  stat_timeout: 10       # seconds a stat of a mount path may take
+```
+
 
 | Check | Why |
 |-------|-----|
@@ -64,11 +71,15 @@ On `SIGTERM`/`SIGINT` the agent sends `STOPPING=1` to systemd, cancels scheduled
 
 A unit still starting, or an `rclone rcd`, is terminated directly. Anything still running after 15s is killed.
 
-Leased coordinator keys are deleted, and the API socket is removed.
+The API socket is removed. Leased keys stay in `<paths.state>/controller/keys/`, so the next start can mount even if the controller is away then ([Key Pools](Key-Pools-and-Rotation#leases)).
 
 ### systemd integration
 
 Under `Type=notify` the agent sends `READY=1` once its API socket is up and its units are launched (they finish mounting in the background), and `WATCHDOG=1` at half of `WatchdogSec`. See [Deployment](Deployment).
+
+### When the config changes
+
+A new config from the controller restarts a unit only if something its process is built from changed: the unit and its binding (drive, pool, options, mounts, servers, `mount_args`), its resolved read settings, uid/gid, cache sizes and `dir_mode`, `health.stat_timeout`, or the agent's `rclone` settings. Everything else applies in place, and units that didn't change are never touched. A unit a running transfer uses waits for the run to end. See [Controller](Controller#applying-a-new-config).
 
 ### Restarting by hand
 

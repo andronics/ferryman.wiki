@@ -23,7 +23,7 @@ Bugs and feature requests go in [issues](https://github.com/andronics/ferryman/i
 
 ### Code Style
 
-- Python ≥ 3.13, asyncio throughout the agent and coordinator.
+- Python ≥ 3.13, asyncio throughout the agent and controller.
 - `ruff` (line length 100) and `mypy --strict` on `src/ferryman` must pass.
 - Comments explain *why* — the tuned rclone flags, the quota string, the sync rails all carry the reasoning next to the code. Keep that density.
 - Never block the event loop on a filesystem that might be a FUSE mount: probe it in a subprocess with a timeout (`mountutil`).

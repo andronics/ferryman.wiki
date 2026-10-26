@@ -80,9 +80,11 @@ After every successful transfer run on a drive unit, its rate (bytes over rclone
 
 `tuning.schedule` re-tunes on a cron expression (skipped, with a log line, while the link is busy).
 
-Hosts behind the same uplink would measure each other's probes. Give them the same `tuning.uplink` and, with a [coordinator](Coordinator), only one tunes at a time: each takes a lease on the uplink first, held until it finishes (or the tune's worst case plus five minutes, two hours at most).
+Hosts behind the same uplink would measure each other's probes. Give them the same `uplink` and only one tunes at a time: each takes a lock on the uplink from the [controller](Controller#uplink-locks) first, held until it finishes (or the tune's worst case plus five minutes, two hours at most).
 
 ### Configuration
+
+Tuning is set in the [controller's config](In-Depth-Configuration#tuning) for every agent, and overridden per agent, field by field, for what differs between hosts (an uplink, the memory to spare):
 
 ```yaml
 tuning:
@@ -99,7 +101,15 @@ tuning:
   uplink: null              # e.g. home
   drift: 0.6
   drift_runs: 3
+agents:
+  pve-01:
+    token_sha256: <sha256 from ferryman token>
+    tuning:                 # over the controller's, field by field
+      uplink: home
+      max_memory: 4G
 ```
+
+A change reaches the agent with its next [slice](Controller#applying-a-new-config) and applies without a restart: a new `schedule` replaces the old one at once, and the other fields count from the next tune. Profiles stay on each agent (below), since they measure that host.
 
 ### Gotchas
 
@@ -113,5 +123,5 @@ tuning:
 
 - [Transfers](Transfers) — where `transfers` and `checkers` apply
 - [Units](Units) — the rendered remote and its chunk size
-- [Coordinator](Coordinator) — uplink locks, and the web UI's Tune button
+- [Controller](Controller#uplink-locks) — uplink locks, and the web UI's Tune button
 - [Metrics](Metrics) — `ferryman_tune_*`

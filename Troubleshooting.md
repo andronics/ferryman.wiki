@@ -1,14 +1,15 @@
 ### First steps
 
 ```bash
-ferryman verify                          # offline: config, keys, rclone, paths, secret files
+ferryman verify                          # agent.yaml, token, the controller, this host's slice, paths, secret files
 sudo ferryman status                     # every unit and transfer
-sudo ferryman events                     # what changed recently
+sudo ferryman events                     # what changed recently on this host
 journalctl -u ferryman -n 100            # the agent
+journalctl -u ferryman-controller -n 100 # the controller: reloads, its own events, notifications
 tail -n 100 /var/log/ferryman/<unit>.log # rclone itself
 ```
 
-Raise detail with `ferryman agent --log-level DEBUG` (agent) or `rclone: {log_level: DEBUG}` (rclone).
+Raise detail with `ferryman agent --log-level DEBUG` (agent), `ferryman controller --log-level DEBUG`, or `rclone: {log_level: DEBUG}` in `agent.yaml` (rclone).
 
 ### Common Issues
 
@@ -37,15 +38,15 @@ Backoff doubles up to 5 minutes; `ferryman restart <unit>` retries now.
 
 A FUSE endpoint left by a killed rclone. ferryman detaches these before every start and on stop, so a restart fixes it: `ferryman restart <unit>`. By hand: `fusermount3 -uz <mount path>` (a read-only bind: `umount -l <path>`).
 
-#### Issue: Config fails to load: `roots was removed in 0.2`
+#### Issue: `pools, units moved to the controller's config in 0.3 (see ferryman migrate)`
 
-The config predates 0.2. `roots`, a unit's `mountpoint` and `mount: false` are gone, and every transfer needs a `source`:
+The agent was given a 0.2 (or 0.1) `config.yaml`. From 0.3 its own file, `/etc/ferryman/agent.yaml`, holds only `controller`, `hostname`, `paths`, `api` and `rclone`; units, transfers and pools live in the controller's config. `ferryman migrate` writes both from the old files, 0.1 `roots` included. See [Deployment](Deployment#02-to-03).
 
-- Each unit with a mount gets `mounts: [{path: /absolute/path}]` — what used to be `<roots.remote>/<mountpoint>`.
-- A unit that had `mount: false` simply has no `mounts`.
-- Each transfer gets `source: /absolute/path` — what used to default to `<roots.local>/<mountpoint>`.
+A file with `coordinator:` instead of `controller:` fails with `controller: Field required` and `coordinator: Extra inputs are not permitted`: the key was renamed.
 
-Then run `ferryman verify`: paths are no longer confined to one tree, so it also checks the [mount path rules](Units#mount-paths).
+#### Issue: `` `ferryman coordinator` was renamed in 0.3 ``
+
+Run `ferryman controller`, with `/etc/ferryman/controller.yaml` and the state in `/var/lib/ferryman-controller`. The old coordinator config has no units or bindings: convert it with `ferryman migrate --coordinator coordinator.yaml ...` ([Deployment](Deployment#02-to-03)).
 
 #### Issue: `... does not exist (ferryman creates only the mount directory itself)`
 
@@ -93,37 +94,69 @@ The `dest` of a `sync` uses `{date}` or a `{now:...}` format that changes more o
 
 #### Issue: `{env:NAME}: $NAME is not set`
 
-The agent refuses to start (and `verify` fails) when a mount path or transfer uses an unset variable. Set it in the unit's environment (`Environment=` in systemd, `env:` in a pod).
+The agent rejects a config (and `verify` fails) when a mount path or transfer uses an unset variable. Set it in the agent's environment (`Environment=` in systemd, `env:` in a pod), then restart the agent.
 
-#### Issue: Transfer fails with `awaiting a claim from the coordinator`
+#### Issue: Controller config refused: `... overlap on <drive>: a sync deletes what it doesn't have, so give each its own folder`
 
-A new or changed transfer on a coordinator pool hasn't been granted a claim yet — the coordinator is unreachable, or the agent just started. It clears as soon as the coordinator answers. Check `ferryman pool` for reachability.
+```
+agent pve-01's transfer pve-dump (sync to /proxmox) and agent pve-02's transfer pve-dump (sync to /proxmox/pve-02) overlap on 0ACZjQ8dkr0XEUk9PVA: a sync deletes what it doesn't have, so give each its own folder
+```
 
-#### Issue: Transfer fails with `destination overlaps <agent>'s transfer <name> on the same drive`
-
-The coordinator refused the claim: this transfer's destination contains, or is inside, another host's, and one of them is a `sync`. Give each host its own folder (`dest: backups/{hostname}`), or make both `copy`/`move`. See [Coordinator](Coordinator#transfer-claims).
+Two transfers on the same drive (on one agent or two) have destinations where one contains the other, and at least one is a `sync`, which would delete the other's uploads. Give each its own folder (`dest: backups/{hostname}`), or make both `copy`/`move`. The controller takes `{hostname}` as the agent's name, and cuts a destination at `{env:...}` and at the first time placeholder, so `proxmox/{weekday}` counts as all of `proxmox`. Name agents after their hosts. See [Controller](Controller#overlapping-syncs).
 
 #### Issue: `pool X: every key is exhausted; earliest frees at ...`
 
 Every key hit the daily cap within `quota_window`. Uploads resume once the first key frees; add keys to the pool to raise the daily ceiling. Check `ferryman pool` for when each frees.
 
-#### Issue: Key file errors in `verify` or `ferryman pool` shows `BAD`
+#### Issue: `ferryman pool` shows a key `BAD`
 
-The pool skips a key with a bad file until the file is fixed; it's re-read on every check, so no restart is needed. When every file is bad, uploads fail with `no usable key: every key file is bad`.
+Key files live on the controller, in each pool's `keys_dir`. The pool skips a key with a bad file until the file is fixed; it's re-read on every check, so no restart is needed. The controller logs each bad file at startup. When every file is bad, uploads fail with `no usable key: every key file is bad`.
 
+- `key file missing`: the file must be `<keys_dir>/<client_email>.json` or `<keys_dir>/<local part>.json` (`sa-01.json`; the only form a Kubernetes Secret allows, since its file names can't contain `@`), readable by the controller's user (the `ferryman` group under systemd, `PUID:PGID` in Docker).
+- `unreadable key file ...`: the file isn't JSON — often it's still git-crypt encrypted. Unlock the repository on the controller's host.
+- `is not a service-account key for <key>`: the file's `client_email` isn't the key listed in `keys`, or `type` isn't `service_account`.
 
-- `key file missing`: the file must be `<keys_dir>/<client_email>.json`.
-- `unreadable key file ...`: the file isn't JSON — often it's still git-crypt encrypted. Unlock the repository on that host.
-- `is not a service-account key for <key>`: the file's `client_email` doesn't match its name, or `type` isn't `service_account`.
+#### Issue: Controller returns 401 / 403 / 404
 
-#### Issue: Coordinator returns 401 / 403
+The agent keeps running what it has and retries, so a bad token never unmounts anything; its pool watches log `pool uploads: watch failed (controller: unauthorized); retrying in 5s`.
 
-- 401: no token, or its sha256 isn't in `agents:` — regenerate with `ferryman token` and update both sides.
-- 403: the agent isn't allowed that pool — add it to the agent's `pools:` on the coordinator.
+- 401: no token, or its sha256 isn't any agent's `token_sha256` in `controller.yaml` — regenerate with `ferryman token` and update both sides. The controller reloads on its own; restart the agent if you changed its token file.
+- 403 `agent X may not use pool Y`: an agent may lease only the pools of the units bound to it. Bind a unit on that pool, or check the unit's `pool`.
+- 404 `not found: <agent>`: the agent was removed from `controller.yaml` while it was connected. To retire a host, first give it `units: {}` so it stops its units, then remove it ([Controller](Controller#decommissioning-an-agent)).
+
+#### Issue: `this controller speaks /v2 (ferryman 0.3): upgrade the agent`
+
+A 0.2 agent is talking to a 0.3 controller, which answers every `/v1/` request with 410. Upgrade the agent to 0.3 and give it an `agent.yaml` ([Deployment](Deployment#02-to-03)). Behind Traefik, route `/v2/` to the controller, not `/v1/` ([Controller](Controller#behind-traefik)).
+
+#### Issue: Agent waits: `... and no cached config: retrying in Ns`
+
+The agent can't get its config from the controller and has never had one to fall back on, so it starts nothing and retries with backoff up to 60s. Its API isn't up yet, so `ferryman status` can't reach it and `/readyz` doesn't answer. Check `controller.url` in `agent.yaml`, that the controller is up (`curl <url>/healthz`) and that the agent's token is in `controller.yaml`. `ferryman verify` shows which step fails.
+
+Once an agent has applied a config it keeps it in `<paths.state>/controller/slice.json`, with its leased key, and starts from that when the controller is away (`starting from the config cached at ...`).
+
+#### Issue: A host rejected its config
+
+**Symptoms:** a change in `controller.yaml` doesn't reach one host; the agent logs `config version <new> rejected, <old> stays in force: ...`; the controller raises `agent.config_rejected`.
+
+The controller checks everything it can, but some checks need the host: placeholders (`{env:NAME}`), mount paths against system directories, ferryman's own paths and each other, transfer sources against mounts, server secret files and their modes, and ports against the agent's own `api.listen`. A config that fails them is not applied; the host keeps running the previous one. Run `ferryman verify` on that host: it fetches the current config and prints each problem as `[FAIL]`. Fix it in `controller.yaml`; once the host applies a config again the controller raises `agent.config_applied`.
+
+At startup with no previous config, a rejected one stops the agent: `the controller's config for this host can't run here, and there is no previous one to fall back on`.
+
+#### Issue: A config change waits (`pending`)
+
+The agent logs `config version <v>: restart unit media-tv after transfer tv-uploads` (or `update transfer ... after its run`). A unit a running transfer uses is restarted only after the run ends, and a changed or removed transfer finishes its current run first: a config change never kills an upload. Everything else is already applied. It completes on its own when the run ends, and the agent then reports the config `applied`.
+
+#### Issue: Controller config not reloaded (`config.invalid`)
+
+The controller logs `config not reloaded, the previous one stays in force: ...` and raises a `config.invalid` event; the agents keep what they have. Fix the file; the next check (every 10s, or `systemctl reload ferryman-controller`) loads it and raises `config.reloaded`. The error names the agent, unit or field. A config that's invalid when the controller starts stops it: `invalid config /etc/ferryman/controller.yaml: ...`.
+
+#### Issue: Events pile up on an agent (`ferryman_events_undelivered`)
+
+Every event an agent emits goes into its outbox (`<paths.state>/controller/outbox.jsonl`) until the controller acknowledges it. A growing count means the agent can't deliver: the controller is down or unreachable, or rejects the token (401). They arrive in order, with their original times, once it answers again, and problems that began and ended meanwhile are sent as one summary ([Notifications](Notifications#backlogs)). The outbox keeps the newest 10,000 events from the last 7 days; beyond that the oldest are dropped and an `events.dropped` event says how many and from when.
 
 #### Issue: Rotations on one host don't reach the others
 
-Agents follow the epoch with 30s long polls. A proxy with a shorter response timeout cuts every poll; check Traefik's `respondingTimeouts` and the agents' logs for repeated `watch failed`.
+Agents follow the epoch with 30s long polls (and their config and commands the same way). A proxy with a shorter response timeout cuts every poll; check Traefik's `respondingTimeouts` and the agents' logs for repeated `watch failed`.
 
 #### Issue: Web UI says `no X-authentik-username header`
 
@@ -131,14 +164,18 @@ The request didn't come through the auth proxy (or the proxy doesn't pass that h
 
 #### Issue: UI button says `sent` but nothing happens
 
-The command is waiting for the agent: the agent may be offline (its report age turns red), or it has `coordinator.commands: false`. Pending commands are lost if the coordinator restarts.
+The command is waiting for the agent: the agent may be offline (its report age turns red), or it has `controller.commands: false` in its `agent.yaml`. Pending commands are lost if the controller restarts.
 
 #### Issue: No notifications arrive
 
-1. `ferryman events` — were events recorded at all?
-2. Is the event at or above `notify.level`? Rotations are `info`; the default level is `warning`.
-3. Was it a repeat? An open problem is re-sent only every `repeat` seconds.
-4. The agent log shows `notify: mail failed: ...` or `webhook failed: ...` on delivery errors — e.g. `sendmail` missing (`verify` checks it) or a non-2xx webhook.
+Only the controller notifies; agents never do.
+
+1. `ferryman events` on the host — was the event recorded at all? Then `ferryman_events_undelivered` on that agent: has it reached the controller (see above)? The UI's events table shows what the controller has stored.
+2. `notify.channels` in `controller.yaml` — with none, nothing is sent.
+3. `notify.rules` — without `rules`, the default rule sends every warning and error to every channel; `rules: []` sends nothing. Does a rule's `match` (and `when`) cover the event? Rotations are `info`.
+4. Was it a repeat? An open problem is re-sent at most every `repeat`; a recovery is sent only if its problem was.
+5. The controller's log shows `notify: channel ops failed: ...` on delivery errors — an SMTP login, a `pass_file` the controller's user can't read, `sendmail` missing (the controller usually has none: use `smtp`), or a non-2xx webhook.
+6. Is the controller up? Nothing is notified while it's down; see [Notifications](Notifications).
 
 #### Issue: rclone log shows an ERROR about `stats-reset` on a transfer's first run
 
@@ -146,8 +183,8 @@ Harmless: ferryman resets the transfer's stats group before each run, and rclone
 
 #### Issue: Talos: `mkdir /var/mnt/...: read-only file system`
 
-`/var/mnt` is read-only to the kubelet. Put hostPaths under `/var/lib` (e.g. `/var/lib/ferryman`). See [Deployment](Deployment#talos--kubernetes).
+`/var/mnt` is read-only to the kubelet. Put hostPaths under `/var/lib` (mounts under `/var/lib/drive`, as the manifests do). See [Deployment](Deployment#talos--kubernetes).
 
 ### Still stuck?
 
-Open an [issue](https://github.com/andronics/ferryman/issues) with the ferryman version (`uv pip show --python /opt/ferryman/bin/python ferryman`, or the `ferryman_info` metric), `rclone version`, the relevant config (never post keys or tokens), the agent log and the unit's rclone log.
+Open an [issue](https://github.com/andronics/ferryman/issues) with the ferryman version (`uv pip show --python /opt/ferryman/bin/python ferryman`, or the `ferryman_info` metric), `rclone version`, the relevant part of `controller.yaml` and `agent.yaml` (never post keys, tokens or token hashes), the agent and controller logs and the unit's rclone log.
