@@ -190,17 +190,24 @@ watch_timeout: 30                  # seconds a long poll (watch, commands) waits
 ui:
   enabled: false
   user_header: X-authentik-username   # null disables the check (testing only)
+rclone:
+  binary: rclone                   # runs key probes; needed only with `probe:`
+  log_level: INFO
 pools:                             # same shape as an agent's local pools
   uploads:
     keys_dir: /etc/ferryman/keys
     keys: [sa-01@proj.iam.gserviceaccount.com, sa-02@proj.iam.gserviceaccount.com]
+    probe:                         # optional; coordinator pools only
+      drive_id: 0AAAAAAAAAAAAAAAAAA   # a shared drive every key can write to
+      interval: 3600               # seconds between probes of an exhausted key (min 300)
+      size: 1K                     # each probe's upload
 agents:
   pve-node-01:
     token_sha256: <64 hex chars from ferryman token>
     pools: [uploads]               # pools this agent may lease
 ```
 
-Checks at load: pools are local pools (no `coordinator: true`), agents reference existing pools, agent names are valid, no two agents share a token hash. At startup every key file is validated and each pool's current key logged.
+Checks at load: pools are local pools (no `coordinator: true`), `probe.interval` is at least 300s, agents reference existing pools, agent names are valid, no two agents share a token hash. At startup every key file is validated and each pool's current key logged.
 
 ### Environment variables
 

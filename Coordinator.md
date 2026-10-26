@@ -7,6 +7,7 @@ It is optional: a single host is fully served by local pools.
 - **Leases.** An agent asks for a pool's current key and gets its credentials, the pool's size and its epoch. The agent writes the key to a 0600 file under `<paths.runtime>/keys/<pool>/` (rclone's `backend set` needs a file), deletes superseded keys as soon as it moves off them, and deletes all of them on shutdown.
 - **Shared rotation.** A cap hit on any agent is reported to the coordinator (with the key it was using, so concurrent hits rotate once). Every agent follows each pool's epoch with a long poll (`/watch`, answered within `watch_timeout`, 30s), so a rotation triggered on one host moves every host's mounts within moments — without a remount.
 - **Outages.** If the coordinator is down, agents keep their last lease and lose only rotation. Units restart on the cached key; watches retry with backoff from 5s to 60s; a `coordinator.unreachable` [notification](Notifications) goes out.
+- **Key probes.** With `probe:` on a pool, the coordinator tests each exhausted key every hour with a small upload and returns it to the pool as soon as one lands. See [Key Pools and Rotation](Key-Pools-and-Rotation#probing-exhausted-keys).
 - **Transfer claims.** See below.
 - **Reports and commands.** Agents report their status every `report_interval` seconds and collect commands from the UI with long polls. See [Web UI](Web-UI).
 
@@ -22,6 +23,7 @@ pools:
   uploads:
     keys_dir: /etc/ferryman/keys
     keys: [sa-01@proj.iam.gserviceaccount.com, sa-02@proj.iam.gserviceaccount.com]
+    probe: {drive_id: 0AAAAAAAAAAAAAAAAAA}   # optional: test exhausted keys hourly
 agents:
   pve-node-01: {token_sha256: 3f1c..., pools: [uploads]}
   talos-01:    {token_sha256: 9a0e..., pools: [uploads]}   # one per node, also for a DaemonSet

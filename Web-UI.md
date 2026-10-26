@@ -18,7 +18,7 @@ Agents report to it on their own (every `coordinator.report_interval`, 15s by de
   - **Upload tuning**: the [profile](Upload-Tuning) in effect and the latest one (chunk size × transfers, rate, what limited it), a running tune's progress, drift and the last failure, a **Tune** button
   - **Transfers**: mode, resolved destination, running/idle, schedule and next run, last run (files, bytes, or the error), **Run** and **Dry run** buttons
   - An agent that hasn't reported since the coordinator started says so.
-- **Key pools** — shared pools (with **Rotate**) and each agent's local pools: current key, exhausted keys and when they free, keys skipped for a bad key file, epoch, last rotation.
+- **Key pools** — shared pools (with **Rotate**) and each agent's local pools: current key, exhausted keys and when they free, keys skipped for a bad key file, epoch, last rotation. On a pool with [probes](Key-Pools-and-Rotation#probing-exhausted-keys), each exhausted key shows its last probe and when the next is due, and a key a probe returned early says so.
 - **Recent events** — merged from every agent's report, newest first.
 - **Commands** — who asked for what, on which agent, its state (`pending` → `sent` → `done`/`failed`) and result.
 

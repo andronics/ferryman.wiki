@@ -66,6 +66,7 @@ A scrape asks each ready unit's rclone for its stats (5s timeout each, in parall
 | `ferryman_pool_rotated_timestamp_seconds` | gauge | Last rotation (local pools) |
 | `ferryman_pool_current_key` | gauge | 1, label `key` = the key in use |
 | `ferryman_pool_frees_timestamp_seconds` | gauge | When the first key of an all-exhausted pool frees |
+| `ferryman_pool_key_probe_timestamp_seconds` | gauge | When a key was last [probed](Key-Pools-and-Rotation#probing-exhausted-keys), labelled `key` and `result` (`ok`, `capped`, `error`) (coordinator) |
 | `ferryman_coordinator_reachable` | gauge | Coordinator pools: 1 if the coordinator answered the last request |
 
 **Upload tuning** — labels `backend` and `profile` = `latest` (the last [tune](Upload-Tuning)) or `active` (the one in effect):

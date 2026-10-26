@@ -80,6 +80,31 @@ A manual rotation is not a cap hit: the key it leaves keeps its quota and stays 
 
 If you rotate because a key really is capped and ferryman missed it, that key comes round again in turn; its next upload hits the cap, which marks it exhausted and moves on.
 
+### Probing exhausted keys
+
+The daily cap is widely reported to *roll*: each upload counts against a key for 24 hours from when it was made, with no fixed reset, so a key that hit the cap often has room again well before its `quota_window` ends. On the [coordinator](Coordinator), a pool can find out:
+
+```yaml
+pools:
+  uploads:
+    keys_dir: /etc/ferryman/keys
+    keys: [...]
+    probe:
+      drive_id: 0AAAAAAAAAAAAAAAAAA   # a shared drive every key in the pool can write to
+      interval: 3600                  # default; at least 300
+      size: 1K                        # default
+```
+
+An hour after a key is marked exhausted, and every hour after that, the coordinator uploads `size` random bytes with it to `.ferryman-probe/` on that drive (`rclone rcat`, so the coordinator needs rclone — the image has it), then deletes them:
+
+- **Lands** — the key is available again, at its place in the key order: the pool reaches it when rotation next comes round to it. If the pool had no available key, it moves straight onto this one and every agent's watch picks it up.
+- **`User rate limit exceeded.`** — still capped; tried again next interval.
+- **Anything else** (no access to the drive, network) — inconclusive: logged and shown, and the key stays exhausted.
+
+`quota_window` still applies: a key whose probes never land frees when it ends, as before. Probes are coordinator-only; an agent's local pool refuses `probe:`.
+
+A probe proves the key has *some* room, not how much. A key back early with little room left can cap again part-way through a large upload; the upload fails once, is retried on the next key, and the key is marked exhausted again.
+
 ### Local or shared?
 
 The cap belongs to the *identity*, across every host and drive it touches. If two hosts upload with the same keys from separate local pools, one can exhaust a key the other still thinks is fresh. Put shared keys on the [Coordinator](Coordinator) instead: one rotation state, leased to every agent, and a cap hit on one host moves them all.
