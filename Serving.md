@@ -25,11 +25,12 @@ units:
 | `pass_file` | — | File holding the password (for `s3`, the secret key). Read each time the server starts, so the secret never sits in the config. |
 | `htpasswd` | — | An htpasswd file, instead of `user`/`pass_file`. `http`, `webdav` and `restic` only. |
 | `cert`, `key` | — | TLS certificate and key, together. `ftp`, `http`, `restic`, `s3` and `webdav` only. See [TLS and FTPS](#tls-and-ftps). |
+| `host_key` | — | `sftp` only: the SSH host key file. Unset, rclone makes one and keeps it in the unit's cache dir. |
 | `passive_port` | — | FTP's passive data port range, e.g. `30000-30099`. Required for `ftp`, refused for anything else. |
 | `allow_unauthenticated` | `false` | Allow a server without auth on an address beyond loopback. See [Authentication](#authentication). |
 | `options` | `{}` | Passed to rclone's `serve/start` as-is — see [Options](#options). |
 
-`ferryman verify` and agent start check that every `pass_file`, `htpasswd`, `cert` and `key` exists, and that `pass_file` and `key` aren't readable by everyone.
+`ferryman verify` and agent start check that every `pass_file`, `htpasswd`, `cert`, `key` and `host_key` exists, and that `pass_file`, `key` and `host_key` aren't readable by everyone.
 
 ### Authentication
 
@@ -79,7 +80,7 @@ units:
 
 ### Ports
 
-Two servers on one port make rclone panic with a nil pointer rather than report "address in use", so overlaps are refused at load, **across all units**: the same port on the same host, or on a wildcard host (`:port`, `0.0.0.0`, `[::]`) against any host, including every port of an FTP passive range.
+Two servers on one port make rclone panic with a nil pointer rather than report "address in use", so overlaps are refused at load, **across all units**: the same port on the same host, or on a wildcard host (`:port`, `0.0.0.0`, `[::]`) against any host, including every port of an FTP passive range, and the agent's own `api.listen`.
 
 ```
 unit media-photos's ftp serve (0.0.0.0:30050-30050) overlaps unit media-tv's ftp serve's (0.0.0.0:30000-30099)
