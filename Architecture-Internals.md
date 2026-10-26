@@ -7,13 +7,13 @@ All under `src/ferryman/`:
 | Module | Responsibility |
 |--------|----------------|
 | `cli.py` | Typer entry point. `agent` and `coordinator` start daemons; `verify` and `token` run offline; every other command is a blocking HTTP client of the agent's unix socket |
-| `config.py` | Pydantic models for both configs (frozen, `extra=forbid`), cross-reference validation, and `Layout` — the one place every filesystem path is derived |
+| `config.py` | Pydantic models for both configs (frozen, `extra=forbid`), cross-reference validation (including server auth and port overlaps, and naming the replacement for keys removed in 0.2), and `Layout` — every path ferryman derives, plus `check_paths`, the host-side checks of mount paths, transfer sources and secret files |
 | `placeholders.py` | Parsing, validation and expansion of `{hostname}`, `{env:NAME}`, `{now:...}` etc.; the fixed claim prefix |
 | `agent.py` | The `Agent`: builds pools, unit supervisors and transfer runners; runs the health loop, schedules, claims loop, coordinator reports and command loop; applies rotations to units; read-only views (`status`, `stats`, `jobs`) |
-| `unit.py` | `UnitSupervisor`: renders `rclone.conf` and argv, starts/stops/restarts one rclone process with backoff, readiness, warm-up, cleanup |
+| `unit.py` | `UnitSupervisor`: renders `rclone.conf` and argv, starts/stops/restarts one rclone process with backoff, readiness, joining extra mounts (rc `mount/mount` or a read-only bind) and starting servers (`serve/start`), healing both in place, warm-up, cleanup |
 | `transfer.py` | `TransferRunner`: one transfer's run (claim, source, sync rails, rc job, cap-hit retry), its schedule, its counters |
 | `rc.py` | Async client for rclone's rc API over a unix socket (`call`, job wait/stop, stats, bwlimit, `backend set`) |
-| `mountutil.py` | `/proc/self/mountinfo` parsing, bounded `stat` probes in a subprocess, unmount/detach, stale-endpoint clearing, owned `mkdir -p` |
+| `mountutil.py` | `/proc/self/mountinfo` parsing, bounded `stat` probes in a subprocess, unmount/detach, read-only bind and unbind, stale-endpoint clearing, creating a mount's last directory (owned, never its parents) |
 | `pool.py` | The `Pool` protocol, `LocalPool` (JSON state file, advance-if-current, wrap-around order, quota window), quota-message detection |
 | `coordinator_pool.py` | Agent side of the coordinator: `CoordinatorClient` (bearer auth, error mapping) and `CoordinatorPool` (leases to 0600 files, watch long poll, reachability events) |
 | `coordinator.py` | The coordinator: auth, leases, shared rotation with epoch conditions, claims, reports, command queue, UI routes |
@@ -27,7 +27,7 @@ All under `src/ferryman/`:
 ### Process Model
 
 - **Agent:** one asyncio event loop runs everything — one supervisor task per unit, one schedule task per scheduled transfer, the health loop, the watchdog, and with a coordinator the watch/claims/report/command tasks. Blocking filesystem probes (`stat`, `fusermount`) always run as subprocesses with timeouts: a hung `os.stat` on the loop would freeze every unit.
-- **rclone:** one child per unit (`rclone mount` or `rclone rcd`), in its own session, without systemd's notify environment, listening on its own rc socket with `--rc-no-auth`.
+- **rclone:** one child per unit (`rclone mount` at the unit's primary path, or `rclone rcd` without mounts), in its own session, without systemd's notify environment, listening on its own rc socket with `--rc-no-auth`. The unit's other mounts join it over rc (`mount/mount`) or as kernel read-only binds of the primary, and its servers run inside it (`serve/start`): one connection and one VFS cache per unit. Losing the primary restarts the process; the others are re-made in place by the health check.
 - **Coordinator:** one uvicorn process; state in memory plus JSON files (pool state, claims) written atomically. Long polls wait on `asyncio.Condition`s.
 
 ### A transfer run

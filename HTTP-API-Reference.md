@@ -41,13 +41,23 @@ curl --unix-socket /run/ferryman/api.sock http://ferryman/v1/status
 ```json
 {"unit": "media-tv", "state": "ready", "since": 1792886850.4, "pid": 103426,
  "key": "sa-02@proj.iam.gserviceaccount.com", "pool": "uploads",
- "mount": "/pool/remote/media/tv", "restarts": 1, "last_error": null,
+ "mounts": [
+   {"path": "/pool/google/media/tv", "primary": true, "kind": "rclone", "read_only": false, "state": "mounted"},
+   {"path": "/pool/google/pve-01/tv", "primary": false, "kind": "rc", "read_only": false, "state": "mounted"},
+   {"path": "/srv/emby/tv", "primary": false, "kind": "bind", "read_only": true, "state": "failed: read_only mounts are kernel bind mounts, which need root"}],
+ "serves": [{"type": "webdav", "addr": "127.0.0.1:8081", "state": "running"}],
+ "restarts": 1, "last_error": null,
  "warm": {"state": "done", "started": 1792886851.0, "finished": 1792886915.2, "error": null},
  "read": {"buffer_size": {"value": "16M", "source": "built-in"},
           "vfs_cache_mode": {"value": "full", "source": "built-in"},
           "vfs_read_chunk_size": {"value": "4M", "source": "unit"},
           "vfs_read_ahead": {"value": "0", "source": "built-in"}}}
 ```
+
+- `mounts` lists every mount path in config order, placeholders expanded. `kind` is `rclone` (the process's own mount, `primary: true`), `rc` (joined over rc) or `bind` (a `read_only` kernel bind); see [Units](Units#one-process-several-paths). `state` is `mounted`, `down` (not mounted: the unit isn't ready) or `failed: <why>`.
+- `serves` lists every [server](Serving): `state` is `running`, `down` or `failed: <why>`.
+- `read` is `null` for a unit with neither mounts nor servers.
+- Before 0.2 a unit had a single `mount` string instead of `mounts`.
 
 **A transfer in `/v1/status`:**
 ```json

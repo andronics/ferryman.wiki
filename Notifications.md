@@ -6,6 +6,10 @@ The agent turns state changes worth a person's attention into **events**, keeps 
 |-------|----------|------|
 | `unit.failed` | error | A unit's process died, failed to start, or failed the [health check](Health-and-Supervision#the-health-check) |
 | `unit.recovered` | info (recovery) | That unit is ready again |
+| `mount.lost` | warning | One of a unit's other mount paths (an rc mount or read-only bind) couldn't be mounted, or was lost and is being [re-mounted in place](Health-and-Supervision#the-health-check). Subject `<unit>:<path>`. |
+| `mount.recovered` | info (recovery) | That path is mounted again |
+| `serve.lost` | warning | A unit's [server](Serving) couldn't start, or stopped and is being restarted in place. Subject `<unit>:<type>@<addr>`. |
+| `serve.recovered` | info (recovery) | That server runs again |
 | `warm.failed` | warning | A unit's [warm-up](Units#warm-up) failed twice |
 | `warm.done` | info (recovery) | A warm-up finished |
 | `transfer.failed` | error | A transfer run failed (dry runs excluded) |
@@ -56,7 +60,7 @@ With neither `mail` nor `webhook`, events are only recorded. `ferryman verify` c
 ### What gets sent
 
 - **Batched.** The first event starts a `batch`-second window; everything in it goes out as one message. A network blip that restarts twenty units produces one mail.
-- **Problems are sent once.** An open problem — a unit crash-looping, a transfer failing every run — is sent the first time and then at most every `repeat` seconds while it stays open. A problem is identified by family (`unit`, `transfer`, `pool`, `warm`, `coordinator`) and subject, so `transfer.blocked` and `transfer.failed` for the same transfer count as one problem.
+- **Problems are sent once.** An open problem — a unit crash-looping, a transfer failing every run — is sent the first time and then at most every `repeat` seconds while it stays open. A problem is identified by family (`unit`, `mount`, `serve`, `transfer`, `pool`, `warm`, `coordinator`) and subject, so `transfer.blocked` and `transfer.failed` for the same transfer count as one problem.
 - **Recoveries only follow sent problems.** `unit.recovered` is sent only if the matching `unit.failed` was. Below-`level` problems never open, so their recoveries are never sent either.
 - **Info events** (rotations) are sent only with `level: info`, every time.
 - **On shutdown** anything queued is flushed before the agent exits.

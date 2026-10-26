@@ -1,7 +1,7 @@
 ### First steps
 
 ```bash
-ferryman verify                          # offline: config, keys, rclone, placeholders
+ferryman verify                          # offline: config, keys, rclone, paths, secret files
 sudo ferryman status                     # every unit and transfer
 sudo ferryman events                     # what changed recently
 journalctl -u ferryman -n 100            # the agent
@@ -35,7 +35,45 @@ Backoff doubles up to 5 minutes; `ferryman restart <unit>` retries now.
 
 #### Issue: `Transport endpoint is not connected`
 
-A FUSE endpoint left by a killed rclone. ferryman detaches these before every start and on stop, so a restart fixes it: `ferryman restart <unit>`. By hand: `fusermount3 -uz <mountpoint>`.
+A FUSE endpoint left by a killed rclone. ferryman detaches these before every start and on stop, so a restart fixes it: `ferryman restart <unit>`. By hand: `fusermount3 -uz <mount path>` (a read-only bind: `umount -l <path>`).
+
+#### Issue: Config fails to load: `roots was removed in 0.2`
+
+The config predates 0.2. `roots`, a unit's `mountpoint` and `mount: false` are gone, and every transfer needs a `source`:
+
+- Each unit with a mount gets `mounts: [{path: /absolute/path}]` — what used to be `<roots.remote>/<mountpoint>`.
+- A unit that had `mount: false` simply has no `mounts`.
+- Each transfer gets `source: /absolute/path` — what used to default to `<roots.local>/<mountpoint>`.
+
+Then run `ferryman verify`: paths are no longer confined to one tree, so it also checks the [mount path rules](Units#mount-paths).
+
+#### Issue: `... does not exist (ferryman creates only the mount directory itself)`
+
+A mount path's parent is missing. ferryman creates only the last directory, so a typo can't build a tree at `/`. Create the parent (or fix the path). For the primary mount the unit backs off and retries; for any other mount the health check retries it.
+
+#### Issue: `verify` says a mount path `is a system directory` or `overlaps ferryman's own ...`
+
+Mounting there would hide what's in it. Use a directory below `/srv`, `/mnt` and the like (not the top-level directory itself), outside `paths.*`. See [Units](Units#mount-paths).
+
+#### Issue: A read-only mount shows `failed: read_only mounts are kernel bind mounts, which need root`
+
+`read_only` mounts are bind mounts, which only root can make. Run the agent as root, or drop `read_only` and use a separate unit with `mount_args: [--read-only]`. The unit's other mounts are unaffected.
+
+#### Issue: A mount or server shows `failed` while the unit is `ready`
+
+Only the primary mount holds up the unit. The others are retried at every health check; `ferryman health` retries now and prints what happened. The reason is in the state (`ferryman status`) and in the unit's rclone log for rc mounts and servers.
+
+#### Issue: Config fails to load: `... serve on ... is reachable beyond this host without authentication`
+
+Add `user` + `pass_file` (or `htpasswd` for http/webdav/restic), bind the server to `127.0.0.1`, or, for `nfs`/`dlna`, which have no auth, set `allow_unauthenticated: true`. See [Serving](Serving#authentication).
+
+#### Issue: A server shows `failed: ... is not available (Address already in use)`
+
+Something else holds the port. ferryman test-binds it before each start, since rclone would panic on a clash. Overlaps between ferryman's own servers are caught at load (`... overlaps ...`), including FTP passive ranges.
+
+#### Issue: FTP clients connect but listings hang
+
+The client can't reach the passive data ports. Open the server's `passive_port` range in the firewall and, behind NAT, set `options: {public_ip: <address clients use>}`. With `cert`/`key` the server is implicit FTPS: connect with `ftps://`, not explicit `AUTH TLS`.
 
 #### Issue: Mount is ready but slow to list directories after a restart
 
@@ -55,7 +93,7 @@ The `dest` of a `sync` uses `{date}` or a `{now:...}` format that changes more o
 
 #### Issue: `{env:NAME}: $NAME is not set`
 
-The agent refuses to start (and `verify` fails) when a transfer uses an unset variable. Set it in the unit's environment (`Environment=` in systemd, `env:` in a pod).
+The agent refuses to start (and `verify` fails) when a mount path or transfer uses an unset variable. Set it in the unit's environment (`Environment=` in systemd, `env:` in a pod).
 
 #### Issue: Transfer fails with `awaiting a claim from the coordinator`
 

@@ -5,9 +5,9 @@ ferryman doesn't ship images or manifests; it assumes Linux, Python ≥ 3.13, FU
 | Need | Why |
 |------|-----|
 | rclone ≥ 1.75 | Distribution packages are far older (Debian: 1.60). Install the upstream binary and pin it. |
-| FUSE 3 (`/dev/fuse`, `fusermount3`) | Mount units |
-| Root (or `CAP_SYS_ADMIN` + `/dev/fuse`) | Mounting; writing under the roots |
-| `stat`, `fusermount3`/`umount` on `PATH` | Health probes and stale-mount cleanup |
+| FUSE 3 (`/dev/fuse`, `fusermount3`) | Units with mounts (not needed for units that only transfer or [serve](Serving)) |
+| Root (or `CAP_SYS_ADMIN` + `/dev/fuse`) | Mounting; the kernel bind mounts behind `read_only` mounts (root only); creating mount directories |
+| `stat`, `fusermount3`/`umount`, `mount` on `PATH` | Health probes, stale-mount cleanup, read-only binds |
 | A tmpfs `paths.runtime` | Sockets and leased keys; `/run/ferryman` by default |
 
 ### Install into a venv
@@ -35,7 +35,9 @@ Upgrade by pulling and re-running the last two commands, then `systemctl restart
 Description=ferryman: Google Drive mounts and local->Drive moves (rclone)
 Wants=network-online.target
 After=network-online.target
-#RequiresMountsFor=/pool/local /var/cache/ferryman
+# The filesystems holding your mount paths' parents, transfer sources and
+# paths.cache must be mounted first: list them here.
+#RequiresMountsFor=/pool/google /pool/ceph /var/cache/ferryman
 
 [Service]
 Type=notify
@@ -52,17 +54,18 @@ WantedBy=multi-user.target
 
 ```bash
 install -Dm644 contrib/ferryman.service /etc/systemd/system/ferryman.service
-# Set RequiresMountsFor= to your roots.local and paths.cache.
+# Set RequiresMountsFor= to the filesystems holding mount parents, sources and paths.cache.
 ferryman -c /etc/ferryman/config.yaml verify
 systemctl daemon-reload && systemctl enable --now ferryman
 journalctl -u ferryman -f
 ```
 
 - **`Type=notify`**: the agent sends `READY=1` once its socket is up and units are launched (they finish mounting in the background), `STOPPING=1` on shutdown, `WATCHDOG=1` at half of `WatchdogSec`.
-- **`RequiresMountsFor=`**: if staging or cache live on another filesystem (a ZFS pool, Ceph), the agent must wait for it — otherwise it would stage into, and cache onto, the empty directory underneath.
+- **`RequiresMountsFor=`**: list every filesystem that holds a mount path's parent, a transfer source or `paths.cache` (a ZFS pool, Ceph). The agent must wait for them — otherwise it would mount onto, move from, and cache onto the empty directory underneath. A missing parent fails the mount rather than being created, since ferryman makes only a mount's last directory.
 - **`TimeoutStopSec=90`**: units unmount in parallel; a busy mount is detached lazily.
-- **No sandboxing.** `ProtectSystem=` and friends are untested with FUSE and the roots.
+- **No sandboxing.** `ProtectSystem=` and friends are untested with FUSE, bind mounts and absolute mount paths anywhere on the host.
 - **Timezone.** Cron schedules and time [placeholders](Placeholders) use the host's local time; a UTC container shifts them by the host's offset.
+- **Servers open ports.** Each [server](Serving) listens on its `addr` (and an FTP server on its `passive_port` range too). Open in the host firewall only what clients need; the [Security](Security#servers) page has the auth rules.
 
 Apps that read the mounts should order after it, e.g. `After=ferryman.service` plus a check that `ferryman status` shows the unit ready, or a probe of `/readyz` when `api.listen` is on.
 
@@ -96,7 +99,7 @@ Run it close to Traefik: the same host or LXC is ideal, bound to `127.0.0.1`. Se
 
 - Run the agent on the node itself (or in a privileged LXC with `/dev/fuse` passed through) under systemd as above.
 - Replace Debian's rclone with a pinned upstream binary.
-- Backups are `sync` or `copy` transfers on a `mount: false` unit, with `dest: proxmox/{hostname}/...` so one config serves every node. Schedule the transfer after vzdump's window, and `exclude` vzdump's in-progress files. See [Examples](Examples#proxmox-backups-on-every-node).
+- Backups are `sync` or `copy` transfers on a unit without mounts, with `dest: proxmox/{hostname}/...` so one config serves every node. Schedule the transfer after vzdump's window, and `exclude` vzdump's in-progress files. See [Examples](Examples#proxmox-backups-on-every-node).
 - With several nodes sharing keys, use the [coordinator](Coordinator): one rotation state, and claims that stop two nodes' syncs from overlapping.
 
 ### Talos / Kubernetes
@@ -111,18 +114,26 @@ No manifests ship yet. A spike (`spike/talos-fuse.yaml` in the repo) established
 Shape of an agent DaemonSet, from those findings:
 
 ```yaml
-securityContext: {privileged: true}
+securityContext: {privileged: true}                # FUSE, and root for read_only binds
 env:
   - name: FERRYMAN_HOSTNAME                        # {hostname} = the node, not the pod
     valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
-volumeMounts:
-  - {name: mounts, mountPath: /var/lib/ferryman/remote, mountPropagation: Bidirectional}
+volumeMounts:                                      # one per mount path, Bidirectional
+  - {name: media-tv, mountPath: /var/lib/drive/media-tv, mountPropagation: Bidirectional}
+  - {name: media-movies, mountPath: /var/lib/drive/media-movies, mountPropagation: Bidirectional}
   - {name: cache, mountPath: /var/cache/ferryman}
 volumes:
-  - {name: mounts, hostPath: {path: /var/lib/ferryman/remote, type: DirectoryOrCreate}}
+  - {name: media-tv, hostPath: {path: /var/lib/drive/media-tv, type: DirectoryOrCreate}}
+  - {name: media-movies, hostPath: {path: /var/lib/drive/media-movies, type: DirectoryOrCreate}}
+  - {name: cache, hostPath: {path: /var/cache/ferryman, type: DirectoryOrCreate}}
 ```
 
-with `roots.remote: /var/lib/ferryman/remote`, `api.listen` on for `/readyz` as the readiness probe, the [webhook](Notifications#webhook) for alerts (pods have no MTA), and coordinator pools so no key file is ever stored in the cluster.
+- **One volume per mount path**, each with `mountPropagation: Bidirectional`, so the FUSE mount (or read-only bind) made inside the pod shows on the node. The units list the same paths under `mounts:`. Consumer pods mount the hostPath with `HostToContainer`.
+- **Keep mount paths out of `/var/lib/ferryman`**: that's `paths.state` by default, and a mount there fails the [path checks](Units#mount-paths).
+- **`read_only` mounts** are bind mounts, which need root: the privileged pod has it.
+- **Servers** listen inside the pod's network namespace. Expose them with a Service or `hostPort`, or run the pod with `hostNetwork`; an FTP server needs its whole `passive_port` range reachable, which is simplest with `hostNetwork`.
+
+Turn `api.listen` on for `/readyz` as the readiness probe, use the [webhook](Notifications#webhook) for alerts (pods have no MTA), and coordinator pools so no key file is ever stored in the cluster.
 
 ### See Also
 

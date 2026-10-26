@@ -1,13 +1,13 @@
-A transfer's `source` and `dest` can contain placeholders, so one config can serve every node and backups can be laid out by date.
+Mount paths and a transfer's `source` and `dest` can contain placeholders, so one config can serve every node and backups can be laid out by date.
 
 ### Reference
 
 | Placeholder | Allowed in | Expands to | Example |
 |-------------|-----------|------------|---------|
-| `{hostname}` | source, dest | The top-level `hostname:` key, else `$FERRYMAN_HOSTNAME`, else the system hostname | `pve-01` |
+| `{hostname}` | mount path, source, dest | The top-level `hostname:` key, else `$FERRYMAN_HOSTNAME`, else the system hostname | `pve-01` |
 | `{transfer}` | source, dest | The transfer's name | `pve-dump` |
-| `{unit}` | source, dest | Its unit's name | `backups` |
-| `{env:NAME}` | source, dest | Environment variable `NAME` | `{env:NODE_NAME}` → `talos-w2` |
+| `{unit}` | mount path, source, dest | The unit's name (for a transfer, its unit's) | `backups` |
+| `{env:NAME}` | mount path, source, dest | Environment variable `NAME` | `{env:NODE_NAME}` → `talos-w2` |
 | `{now:FORMAT}` | dest | The run's start time through [strftime](https://docs.python.org/3/library/datetime.html#strftime-and-strptime-format-codes) | `{now:%Y/%m}` → `2026/10` |
 | `{date}` | dest | `YYYY-MM-DD` | `2026-10-25` |
 | `{weekday}` | dest | `mon` … `sun`, whatever the locale | `sun` |
@@ -24,17 +24,26 @@ transfers:
   photos-archive:
     unit: archive
     mode: copy
+    source: /srv/photos
     dest: photos/{now:%Y/%m}
+units:
+  archive:
+    drive_id: 0AFFFFFFFFFFFFFFFFF
+    pool: uploads
+    mounts:
+      - path: /pool/google/{hostname}/archive   # each node its own path
 ```
+
+Mount paths and sources are absolute: a placeholder can't make them relative, and `..` is refused.
 
 ### Rules checked at config load
 
 - Only the names above; no attribute or index access (`{hostname.upper}`, `{0}`), no conversions (`{hostname!r}`).
 - `{env:NAME}` needs a variable name; `{now:FORMAT}` needs a format; the others take no format.
-- Time placeholders are not allowed in `source`.
+- Time placeholders are not allowed in `source` or mount paths, and `{transfer}` not in mount paths.
 - A literal brace is written `{{` / `}}`; a literal `%` inside `{now:...}` is `%%`.
 
-An unset `{env:NAME}` is caught when the agent starts and by `ferryman verify`, not at run time:
+An unset `{env:NAME}` is caught when the agent starts and by `ferryman verify`, not at run time. The same checks expand every mount path and source on the host and apply the [path rules](Units#mount-paths) to the result:
 
 ```
 [FAIL] transfer dump: {env:NODE_NAME}: $NODE_NAME is not set

@@ -98,7 +98,7 @@ One recursive listing of the drive in bulk pages after each start — far fewer 
 
 #### Q: Does `throttle` survive a restart?
 
-No. `core/bwlimit` lasts until the unit's process restarts; nothing persists it. For a permanent limit on a mount unit, add `--bwlimit` to its `mount_args`.
+No. `core/bwlimit` lasts until the unit's process restarts; nothing persists it. For a permanent limit on a unit with mounts, add `--bwlimit` to its `mount_args`; it applies to the whole process, servers and transfers included.
 
 #### Q: Can I reload the config?
 

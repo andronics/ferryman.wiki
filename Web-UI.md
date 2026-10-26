@@ -14,7 +14,7 @@ Agents report to it on their own (every `coordinator.report_interval`, 15s by de
 ### What it shows
 
 - **Agents** — one panel per configured agent: hostname, how long ago it reported (red after 60s of silence), version, then:
-  - **Units**: state and since when, current upload speed, restarts, last warm-up, current key, last error, a **Restart** button
+  - **Units**: state and since when, current upload speed, restarts, last warm-up, current key, last error, a **Restart** button. Under each unit's name, its mount paths (`(ro)` after a read-only one) and its [servers](Serving) (type and address); one that isn't mounted or running shows in red with its state, e.g. `failed: ...`.
   - **Upload tuning**: the [profile](Upload-Tuning) in effect and the latest one (chunk size × transfers, rate, what limited it), a running tune's progress, drift and the last failure, a **Tune** button
   - **Transfers**: mode, resolved destination, running/idle, schedule and next run, last run (files, bytes, or the error), **Run** and **Dry run** buttons
   - An agent that hasn't reported since the coordinator started says so.

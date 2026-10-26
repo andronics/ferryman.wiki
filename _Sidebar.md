@@ -11,6 +11,7 @@
 
 ### 📖 Core Concepts
 - [Units](Units)
+- [Serving](Serving)
 - [Transfers](Transfers)
 - [Placeholders](Placeholders)
 - [Key Pools and Rotation](Key-Pools-and-Rotation)
@@ -45,7 +46,8 @@
 ---
 
 ### 🔑 Key Features
-- 💾 One supervised rclone process per Drive mount
+- 💾 One supervised rclone process per drive, mounted at any number of paths
+- 📡 WebDAV, FTP(S), SFTP, S3, NFS and more from the same process
 - 🔄 Live key rotation on the 750G/day cap, no remount
 - 🗄️ Move, copy and sync backups with safety rails
 - 🌐 Shared coordinator for multi-host key pools

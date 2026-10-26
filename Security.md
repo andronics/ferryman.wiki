@@ -1,4 +1,4 @@
-ferryman handles service-account keys that can read and write whole shared drives, runs as root, and mounts filesystems. This page is where each secret lives, who can reach each surface, and what to keep off the network.
+ferryman handles service-account keys that can read and write whole shared drives, runs as root, mounts filesystems, and can serve those drives over the network. This page is where each secret lives, who can reach each surface, and what to keep off the network.
 
 ### Keys
 
@@ -10,10 +10,22 @@ That's how the rule "the drive-wide key never enters Kubernetes" can be kept wit
 
 ### The agent
 
-- **Runs as root.** It mounts FUSE filesystems (`/dev/fuse`, `CAP_SYS_ADMIN`) and writes under the roots. `contrib/ferryman.service` has no sandboxing; a hardened unit hasn't been tested.
+- **Runs as root.** It mounts FUSE filesystems (`/dev/fuse`, `CAP_SYS_ADMIN`), makes the kernel bind mounts behind `read_only` mounts, and creates mount directories. `contrib/ferryman.service` has no sandboxing; a hardened unit hasn't been tested.
+- **Mount paths are checked** before the agent starts: never on or under a system directory, never over ferryman's own paths, never inside another mount ([rules](Units#mount-paths)). Only a mount's last directory is created, so a typo can't build a tree at `/`.
+- **`allow_other`** (the default) lets every local user reach a mount, subject to the files' mode bits with `default_permissions` (also the default). Set `allow_other: false` on a path only root should use. A `read_only` mount refuses writes in the kernel, root's included.
 - **Control socket** `<paths.runtime>/api.sock`, mode `api.socket_mode` (0660), inside the runtime directory ferryman creates 0700 — in practice root-only. Anyone who can reach it can restart units, run transfers, rotate pools and throttle.
 - **rclone rc sockets** run with `--rc-no-auth` (required for `vfs/refresh`); their only protection is living in that 0700 directory. There is no TCP rc listener.
 - **The optional TCP listener** (`api.listen`) serves `/healthz`, `/readyz` and `/metrics` without auth and nothing else. Metrics expose unit, transfer and pool names and the current key's `client_email` — not secrets, but bind it to an internal address.
+
+### Servers
+
+A unit's [servers](Serving) open TCP ports straight into the drive, with the unit's key behind them.
+
+- **Auth is required beyond loopback.** A server on any address other than `localhost`, `127.0.0.0/8` or `::1` without `user` + `pass_file`, `htpasswd` (http, webdav, restic) or sftp `authorized_keys` fails at load, unless `allow_unauthenticated: true`.
+- **`nfs` and `dlna` have no auth at all** in rclone. Beyond loopback they need `allow_unauthenticated: true`, and then anyone who can reach the port can use the drive (read and write, for nfs). Firewall them to the hosts that need them.
+- **Plaintext unless `cert`/`key`.** `ftp`, `http`, `webdav`, `restic` and `s3` without a certificate send passwords and data in the clear. With one, `ftp` is implicit FTPS (`ftps://`). Otherwise keep the server on `127.0.0.1` behind a TLS-terminating proxy.
+- **Secrets stay out of the config.** Passwords and S3 secret keys live in `pass_file`, read when the server starts. `verify` and agent start fail if a `pass_file` or TLS `key` is readable by everyone; keep them 0600, root-owned.
+- **Ports are checked for overlaps** across all units at load (rclone panics on a clash rather than failing cleanly), and test-bound before each start.
 
 ### Coordinator
 

@@ -7,6 +7,7 @@ transfers:
   media-tv:                       # staging: whatever lands locally goes up
     unit: media-tv
     mode: move
+    source: /pool/staging/tv
     schedule: "0 */4 * * *"
     min_age: 5m
   pve-dump:                       # a backup: mirror a directory to Drive
@@ -23,7 +24,7 @@ transfers:
 |-------|---------|-------------|
 | `unit` | *(required)* | The unit whose process runs it |
 | `mode` | `move` | `move`, `copy` or `sync` — see below |
-| `source` | `<roots.local>/<unit mountpoint>` | Absolute, or relative to `roots.local`. Takes [fixed placeholders](Placeholders). |
+| `source` | *(required)* | Absolute local directory, no `..`. Takes [fixed placeholders](Placeholders). Not inside a mount, and not containing one — see [below](#the-source). |
 | `dest` | `""` (the remote's root) | Path inside the unit's remote. Takes [fixed and time placeholders](Placeholders). |
 | `schedule` | — | 5-field cron expression in the host's local timezone. Omit to run on demand only. |
 | `transfers` | the active [tuning profile](Upload-Tuning#profiles-and-precedence)'s, else `8` | Parallel file transfers |
@@ -41,7 +42,18 @@ transfers:
 | `copy` | `sync/copy` | Untouched | Files added or replaced; nothing deleted |
 | `sync` | `sync/sync` | Untouched | Made a mirror: **files not in the source are deleted** |
 
-`move` is the staging flow inherited from `remote`: anything dropped under `roots.local/<mountpoint>` goes up on the next run. `copy` and `sync` are for backups.
+`move` is the staging flow inherited from `remote`: anything dropped into the `source` goes up on the next run. `copy` and `sync` are for backups.
+
+### The source
+
+`source` is required and absolute since 0.2; there is no default staging directory any more. A config without one fails at load (`transfer media-tv: source is required since 0.2 (an absolute path)`).
+
+`ferryman verify` and agent start check it against every unit's [mount paths](Units#mount-paths), as they expand on the host:
+
+- **Not inside a mount.** A source under a mount path would move files from Drive to Drive.
+- **Not containing a mount.** A run would walk into the mount and upload what's already on Drive.
+
+A source that doesn't exist yet is fine: the run reports nothing to do.
 
 ### Sync safety rails
 

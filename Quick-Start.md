@@ -30,20 +30,20 @@ paths:
   cache: /tmp/fm/cache
   state: /tmp/fm/state
   logs: /tmp/fm/logs
-roots:
-  local: /tmp/fm/local      # staged files
-  remote: /tmp/fm/remote    # mounts
 units:
   docs:
-    mountpoint: docs
     backend: alias                       # stands in for a shared drive
     options: {remote: /tmp/fm/drive}
+    mounts:
+      - path: /tmp/fm/mnt/docs           # absolute; ferryman creates docs, /tmp/fm/mnt must exist
 transfers:
-  docs: {unit: docs}                     # move local/docs -> the unit, on demand
+  docs:
+    unit: docs
+    source: /tmp/fm/staging/docs         # required, absolute; moved into the unit on demand
 ```
 
 ```bash
-mkdir -p /tmp/fm/drive && echo hello > /tmp/fm/drive/hello.txt
+mkdir -p /tmp/fm/drive /tmp/fm/mnt && echo hello > /tmp/fm/drive/hello.txt
 ferryman -c /tmp/fm/config.yaml verify
 sudo ferryman -c /tmp/fm/config.yaml agent      # foreground; Ctrl-C stops it cleanly
 ```
@@ -60,10 +60,10 @@ INFO ferryman.unit: unit docs: dir cache refresh finished in 0s
 In a second terminal:
 
 ```bash
-cat /tmp/fm/remote/docs/hello.txt                # the mount
+cat /tmp/fm/mnt/docs/hello.txt                   # the mount
 sudo ferryman -c /tmp/fm/config.yaml status
 
-mkdir -p /tmp/fm/local/docs && echo up > /tmp/fm/local/docs/up.txt
+mkdir -p /tmp/fm/staging/docs && echo up > /tmp/fm/staging/docs/up.txt
 sudo ferryman -c /tmp/fm/config.yaml run docs --dry-run   # what would move
 sudo ferryman -c /tmp/fm/config.yaml run docs              # move it
 ls /tmp/fm/drive                                           # hello.txt  up.txt
@@ -73,11 +73,44 @@ ls /tmp/fm/drive                                           # hello.txt  up.txt
 UNIT                     STATE            SINCE RESTARTS  WARM                          LAST ERROR
 docs                     ready        0m14s ago        0  done 0m00s, 0m14s ago
 
+MOUNT                                            UNIT                     STATE
+/tmp/fm/mnt/docs                                 docs                     mounted (rclone)
+
 TRANSFER                 MODE  STATE            NEXT  LAST RUN
 docs                     move  idle                -  0m01s ago: 1 file(s), 3B, 0 error(s)
 ```
 
 Try killing the unit's rclone (`sudo kill -9 <pid from status --json>`): the supervisor detaches the dead mount and brings it back within seconds. See [Health and Supervision](Health-and-Supervision).
+
+#### More paths, and a server
+
+A unit can appear at several paths, all sharing one process and one cache, and serve itself over the network. Give the `docs` unit a second mount and a `serve` list, then restart the agent:
+
+```yaml
+    mounts:
+      - path: /tmp/fm/mnt/docs
+      - path: /tmp/fm/mnt/docs-ro
+        read_only: true                  # a kernel read-only bind of the first (root only)
+    serve:
+      - type: webdav
+        addr: 127.0.0.1:8081             # loopback: no auth needed
+```
+
+```bash
+touch /tmp/fm/mnt/docs-ro/x                   # Read-only file system
+curl -s http://127.0.0.1:8081/hello.txt       # hello: the same files over WebDAV
+```
+
+```
+MOUNT                                            UNIT                     STATE
+/tmp/fm/mnt/docs                                 docs                     mounted (rclone)
+/tmp/fm/mnt/docs-ro                              docs                     mounted (bind, ro)
+
+SERVE    ADDRESS                                 UNIT                     STATE
+webdav   127.0.0.1:8081                          docs                     running
+```
+
+See [Units](Units#one-process-several-paths) and [Serving](Serving).
 
 ### Switching to Google Drive
 
@@ -94,17 +127,19 @@ Try killing the unit's rclone (`sudo kill -9 <pid from status --json>`): the sup
    units:
      media-tv:
        drive_id: 0AMN8oIdNrZNRUk9PVA      # the shared drive's id
-       mountpoint: media/tv
        pool: uploads
        cache_max_size: 150G
+       mounts:
+         - path: /pool/google/media/tv    # /pool/google must exist
    transfers:
      media-tv:
        unit: media-tv
+       source: /pool/staging/tv           # not inside a mount
        schedule: "0 */4 * * *"
        min_age: 5m                        # leave files still being written
    ```
 
-3. **Verify** — every key file is parsed and checked against its `client_email`:
+3. **Verify** — every key file is parsed and checked against its `client_email`, and every mount path and source against the [path rules](Units#mount-paths):
 
    ```bash
    ferryman -c /etc/ferryman/config.yaml verify

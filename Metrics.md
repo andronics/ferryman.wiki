@@ -32,6 +32,8 @@ A scrape asks each ready unit's rclone for its stats (5s timeout each, in parall
 | `ferryman_unit_state` | gauge | 1 for the current state; label `state` (`stopped`, `starting`, `ready`, `backoff`, `stopping`) |
 | `ferryman_unit_state_since_timestamp_seconds` | gauge | When the unit entered its state |
 | `ferryman_unit_restarts_total` | counter | Restarts of the process |
+| `ferryman_unit_mount_up` | gauge | 1 per mount path while the unit is ready and the path is mounted; labels `path` and `kind` (`rclone`, `rc` or `bind`, see [Units](Units#one-process-several-paths)) |
+| `ferryman_unit_serve_up` | gauge | 1 per [server](Serving) while the unit is ready and the server runs; labels `type` and `addr` |
 | `ferryman_unit_warm_success` | gauge | 1 if the last warm-up worked (absent until one finished) |
 | `ferryman_unit_warm_duration_seconds` | gauge | How long it took |
 | `ferryman_rclone_speed_bytes` | gauge | Current transfer rate of the process, bytes/s |
@@ -103,6 +105,12 @@ groups:
         for: 10m
       - alert: FerrymanUnitFlapping
         expr: increase(ferryman_unit_restarts_total[1h]) > 3
+      - alert: FerrymanMountDown
+        expr: ferryman_unit_mount_up == 0 and on(unit) ferryman_unit_ready == 1
+        for: 10m
+      - alert: FerrymanServerDown
+        expr: ferryman_unit_serve_up == 0 and on(unit) ferryman_unit_ready == 1
+        for: 10m
       - alert: FerrymanTransferFailing
         expr: ferryman_transfer_last_success == 0
       - alert: FerrymanBackupStale
@@ -123,7 +131,7 @@ groups:
 
 ### Cardinality
 
-Labels are unit, transfer, pool and key names from your config, plus a fixed set of states and results — bounded by the config. Nothing is labelled by file name or path.
+Labels are unit, transfer, pool and key names, mount paths and server addresses from your config, plus a fixed set of states, kinds and results — bounded by the config. Nothing is labelled by a file name inside a mount.
 
 ### See Also
 

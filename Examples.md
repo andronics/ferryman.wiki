@@ -5,9 +5,6 @@ Complete configs for the common setups. Each loads as-is (`ferryman -c FILE veri
 The workstation pattern `remote` was built for: several shared drives mounted for media apps, with downloads staged locally and moved up every few hours.
 
 ```yaml
-roots:
-  local: /pool/local
-  remote: /pool/remote
 defaults:
   uid: 1000
   gid: 984
@@ -21,17 +18,36 @@ pools:
       - sa-02@proj.iam.gserviceaccount.com
       - sa-03@proj.iam.gserviceaccount.com
 units:
-  media-tv:     {drive_id: 0AMN8oIdNrZNRUk9PVA, mountpoint: media/tv, pool: uploads, cache_max_size: 150G}
-  media-movies: {drive_id: 0AEbxk2Vfh8qZUk9PVA, mountpoint: media/movies, pool: uploads, cache_max_size: 150G}
-  media-audiobooks: {drive_id: 0AF3hT9Zp1nUuUk9PVA, mountpoint: media/audiobooks, pool: uploads}
+  media-tv:
+    drive_id: 0AMN8oIdNrZNRUk9PVA
+    pool: uploads
+    cache_max_size: 150G
+    mounts:
+      - path: /pool/google/media/tv
+      - path: /srv/emby/tv
+        read_only: true               # Emby gets a path it can't write to
+  media-movies:
+    drive_id: 0AEbxk2Vfh8qZUk9PVA
+    pool: uploads
+    cache_max_size: 150G
+    mounts:
+      - path: /pool/google/media/movies
+      - path: /srv/emby/movies
+        read_only: true
+  media-audiobooks:
+    drive_id: 0AF3hT9Zp1nUuUk9PVA
+    pool: uploads
+    mounts:
+      - path: /pool/google/media/audiobooks
 transfers:
-  media-tv:     {unit: media-tv, schedule: "0 */4 * * *", min_age: 5m}
-  media-movies: {unit: media-movies, schedule: "15 */4 * * *", min_age: 5m}
+  media-tv:     {unit: media-tv, source: /pool/staging/tv, schedule: "0 */4 * * *", min_age: 5m}
+  media-movies: {unit: media-movies, source: /pool/staging/movies, schedule: "15 */4 * * *", min_age: 5m}
 notify:
   mail: {to: [ops@example.org]}
 ```
 
-- Emby reads `/pool/remote/media/*`; Sonarr/Radarr import into `/pool/local/media/*` (or a mergerfs union of the two).
+- Emby reads `/srv/emby/*`: read-only binds of the same mounts, sharing their cache, so a read through either path is cached for both. Binds need the agent to run as root, and `/pool/google/media` and `/srv/emby` must exist (ferryman creates only the last directory).
+- Sonarr/Radarr import into `/pool/staging/*` (or a mergerfs union of staging and the writable mount).
 - Audiobooks are mount-only: no transfer.
 - Staggered schedules keep the two moves from competing for the uplink.
 
@@ -40,9 +56,6 @@ notify:
 One config deployed to every node; each node mirrors its own dump directory into its own folder, with a week of rolling copies.
 
 ```yaml
-roots:
-  local: /var/lib/ferryman/local
-  remote: /var/lib/ferryman/remote
 pools:
   backups:
     keys_dir: /etc/ferryman/keys
@@ -50,9 +63,7 @@ pools:
 units:
   backups:
     drive_id: 0ACZjQ8dkr0XEUk9PVA
-    mountpoint: backups
-    pool: backups
-    mount: false                      # nothing browses it: an rclone rcd
+    pool: backups                     # no mounts: nothing browses it, an rclone rcd
 transfers:
   pve-dump:
     unit: backups
@@ -103,11 +114,10 @@ agents:
 coordinator:
   url: https://ferryman.example.org
   token_file: /etc/ferryman/token
-roots: {local: /var/lib/ferryman/local, remote: /var/lib/ferryman/remote}
 pools:
   uploads: {coordinator: true}
 units:
-  backups: {drive_id: 0ACZjQ8dkr0XEUk9PVA, mountpoint: backups, pool: uploads, mount: false}
+  backups: {drive_id: 0ACZjQ8dkr0XEUk9PVA, pool: uploads}   # no mounts
 transfers:
   pve-dump:
     unit: backups
@@ -130,9 +140,6 @@ coordinator:
   token_file: /etc/ferryman/token    # a Secret mounted read-only
 paths:
   cache: /var/cache/ferryman         # a hostPath on the node's fast disk
-roots:
-  local: /var/lib/ferryman/local
-  remote: /var/lib/ferryman/remote   # hostPath, Bidirectional propagation
 api:
   listen: {host: 0.0.0.0, port: 9470}
 notify:
@@ -140,13 +147,59 @@ notify:
 pools:
   uploads: {coordinator: true}
 units:
-  media-tv:     {drive_id: 0AMN8oIdNrZNRUk9PVA, mountpoint: media/tv, pool: uploads}
-  media-movies: {drive_id: 0AEbxk2Vfh8qZUk9PVA, mountpoint: media/movies, pool: uploads}
+  media-tv:
+    drive_id: 0AMN8oIdNrZNRUk9PVA
+    pool: uploads
+    mounts:
+      - path: /var/lib/drive/media-tv      # a hostPath volume, Bidirectional propagation
+  media-movies:
+    drive_id: 0AEbxk2Vfh8qZUk9PVA
+    pool: uploads
+    mounts:
+      - path: /var/lib/drive/media-movies
 ```
 
-See [Deployment → Talos](Deployment#talos--kubernetes) for the pod shape.
+Each mount path is its own hostPath volume in the pod, outside `/var/lib/ferryman` (`paths.state`). See [Deployment → Talos](Deployment#talos--kubernetes) for the pod shape.
+
+### Serving a drive without FUSE
+
+A photo library shared over WebDAV to a reverse proxy and over FTPS to the LAN, from a host with no `/dev/fuse`:
+
+```yaml
+pools:
+  uploads:
+    keys_dir: /etc/ferryman/keys
+    keys: [sa-01@proj.iam.gserviceaccount.com, sa-02@proj.iam.gserviceaccount.com]
+units:
+  photos:
+    drive_id: 0AEEEEEEEEEEEEEEEEE
+    pool: uploads
+    cache_max_size: 50G
+    buffer_size: "0"                   # thumbnails: many small reads
+    vfs_read_chunk_size: 4M
+    serve:
+      - type: webdav
+        addr: 127.0.0.1:8081           # Traefik in front does TLS and auth
+      - type: ftp
+        addr: :2121
+        passive_port: 30000-30099
+        user: photos
+        pass_file: /etc/ferryman/secrets/photos-ftp       # 0600
+        cert: /etc/ferryman/tls/photos.crt                # implicit FTPS: ftps://
+        key: /etc/ferryman/tls/photos.key
+transfers:
+  photos-upload:
+    unit: photos
+    source: /srv/staging/photos
+    schedule: "*/30 * * * *"
+    min_age: 10m
+```
+
+- The unit has no mounts, so its process is an `rclone rcd`; ferryman gives it the unit's read settings and cache size before starting the servers.
+- Both servers and the upload share one cache and one key: a file uploaded from staging shows over WebDAV and FTP at once.
+- The FTP server is reachable beyond loopback, so it must have `user` + `pass_file`; the WebDAV server needs none on `127.0.0.1`. See [Serving](Serving).
 
 ### See Also
 
-- [Transfers](Transfers) and [Placeholders](Placeholders) — every option used above
+- [Units](Units), [Serving](Serving), [Transfers](Transfers) and [Placeholders](Placeholders) — every option used above
 - [In-Depth Configuration](In-Depth-Configuration) — the full reference

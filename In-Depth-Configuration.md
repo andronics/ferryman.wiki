@@ -12,9 +12,6 @@ paths:
   cache: /var/cache/ferryman      # VFS cache, one dir per unit
   state: /var/lib/ferryman        # pool state, granted claims
   logs: /var/log/ferryman         # one rclone log per unit
-roots:                    # required
-  local: /pool/local              # staged files: <local>/<mountpoint>
-  remote: /pool/remote            # mounts: <remote>/<mountpoint>
 api:
   socket: null                    # default <paths.runtime>/api.sock
   socket_mode: 0660
@@ -24,7 +21,7 @@ rclone:
   log_level: INFO                 # rclone's --log-level
 health:
   interval: 120                   # seconds between health checks
-  stat_timeout: 10                # seconds a stat of a mountpoint may take
+  stat_timeout: 10                # seconds a stat of a mount path may take
 notify:
   level: warning
   batch: 60
@@ -80,9 +77,28 @@ Every file ferryman touches is derived from these:
 
 Unix socket paths are limited to 107 bytes: keep `paths.runtime` short (`/run/ferryman` is fine; a deep temp directory is not).
 
-#### `roots`
+Mount paths and transfer sources are not derived from `paths`: each is given in full on its unit or transfer, and may not overlap any of these ([rules](Units#mount-paths)).
 
-A unit's `mountpoint` is relative to both: it mounts at `<remote>/<mountpoint>`, and its default transfer source is `<local>/<mountpoint>`. Relative transfer `source`s resolve under `local`.
+#### Upgrading from 0.1
+
+0.2 removed `roots` and every path ferryman derived from it. The old keys fail at load with a message naming the replacement:
+
+| 0.1 | 0.2 |
+|-----|-----|
+| `roots: {local: ..., remote: ...}` | Gone. Each path is written out in full. |
+| unit `mountpoint: media/tv` | `mounts: [{path: /pool/remote/media/tv}]` — the old `<roots.remote>/<mountpoint>`, or anywhere else |
+| unit `mount: false` | No `mounts` (an `rclone rcd`) |
+| transfer without `source` (defaulted to `<roots.local>/<mountpoint>`) | `source:` is required: the old default, written out, e.g. `/pool/local/media/tv` |
+| relative transfer `source` (under `roots.local`) | An absolute `source` |
+| `/v1/status` unit `mount` string | `mounts` list, plus `serves` ([HTTP API](HTTP-API-Reference#agent-control-api)) |
+
+```
+roots was removed in 0.2: give each unit `mounts: [{path: /absolute/path}]` and each transfer an absolute `source`
+unit media-tv: mountpoint removed in 0.2: use `mounts: [{path: /absolute/path}]` (no mounts: no FUSE)
+transfer media-tv: source is required since 0.2 (an absolute path)
+```
+
+Run `ferryman verify` after converting: it checks the new [path rules](Units#mount-paths), which `roots` used to make unnecessary.
 
 #### `api`
 
@@ -107,12 +123,12 @@ See [Notifications](Notifications#configuring-delivery).
 
 | Key | Default | |
 |-----|---------|-|
-| `uid`, `gid` | — | `--uid`/`--gid` for mounts; owner of created mount dirs |
-| `cache_max_size` | `10G` | Per-mount `--vfs-cache-max-size` |
-| `cache_min_free_space` | `100G` | `--vfs-cache-min-free-space` for every mount |
+| `uid`, `gid` | — | `--uid`/`--gid` for a unit's mounts and servers; owner of created mount dirs |
+| `cache_max_size` | `10G` | Per-unit `--vfs-cache-max-size` (a unit's mounts and servers share one cache) |
+| `cache_min_free_space` | `100G` | `--vfs-cache-min-free-space` for every unit |
 | `warm` | `true` | Warm the dir cache after each start |
-| `dir_mode` | `0775` | Mode of mount dirs ferryman creates. YAML octal: `0775`, `02775`. |
-| `buffer_size` | `16M` | `--buffer-size` for every mount: in-memory read-ahead per open file |
+| `dir_mode` | `0775` | Mode of mount dirs ferryman creates (the last directory only; its parent must exist). YAML octal: `0775`, `02775`. |
+| `buffer_size` | `16M` | `--buffer-size` for every unit: in-memory read-ahead per open file |
 | `vfs_cache_mode` | `full` | `--vfs-cache-mode`: `off`, `minimal`, `writes`, `full` |
 | `vfs_read_chunk_size` | `128M` | `--vfs-read-chunk-size`: size of each ranged read |
 | `vfs_read_ahead` | `0` | `--vfs-read-ahead`, `full` mode only. Sizes need a suffix (a bare number is KiB to rclone). Each is overridable per unit; see [Units](Units#read-settings). |
@@ -135,14 +151,19 @@ See [Notifications](Notifications#configuring-delivery).
 
 #### `pools`, `units`, `transfers`
 
-Field-by-field in [Key Pools and Rotation](Key-Pools-and-Rotation#defining-a-pool), [Units](Units#defining-a-unit) and [Transfers](Transfers#defining-a-transfer). Cross-checks at load:
+Field-by-field in [Key Pools and Rotation](Key-Pools-and-Rotation#defining-a-pool), [Units](Units#defining-a-unit), [Serving](Serving#defining-a-server) and [Transfers](Transfers#defining-a-transfer). Cross-checks at load:
 
 - A unit's `pool` must exist; `drive` units need one.
-- Read sizes need a suffix; `vfs_read_ahead` needs `vfs_cache_mode: full`; read settings only on mount units.
-- Mount units can't share a `mountpoint`.
+- Read sizes need a suffix; `vfs_read_ahead` needs `vfs_cache_mode: full`; read settings only on units with mounts or servers.
+- Mount paths and transfer sources are absolute, without `..`.
+- A `read_only` mount can't set `allow_other` or `default_permissions` differently from the mount it binds.
+- A server beyond loopback needs auth (or `allow_unauthenticated`); `nfs` needs `vfs_cache_mode` `writes` or `full`; server ports may not overlap across units, FTP passive ranges included; server `options` may not set VFS settings ([Serving](Serving)).
+- `roots`, `mountpoint`, `mount` and a missing transfer `source` are refused with the 0.2 replacement.
 - A transfer's `unit` must exist; `schedule` (and `tuning.schedule`) must be a valid cron expression.
 - `allow_empty`/`max_delete` only with `mode: sync`; a sync's `dest` may only use weekly time placeholders.
 - [Placeholders](Placeholders) must be known names, with time ones only in `dest`.
+
+Some checks depend on the host and run in `ferryman verify` and at agent start instead: placeholders expand, mount paths avoid system directories and ferryman's own paths, no path is mounted twice or inside another, transfer sources don't overlap mounts, and server secret files exist with safe modes. See [CLI Reference](CLI-Reference#ferryman-verify).
 - A local pool needs `keys_dir` and at least one key, no duplicates; a `coordinator: true` pool has neither, and requires a `coordinator:` block.
 
 #### `coordinator`
@@ -192,7 +213,7 @@ Checks at load: pools are local pools (no `coordinator: true`), agents reference
 | `NOTIFY_SOCKET`, `WATCHDOG_USEC` | agent | Set by systemd; not passed on to rclone |
 | `JOURNAL_STREAM` | agent | Set by systemd; drops timestamps from log lines |
 
-Any other variable can be read into a transfer's paths with `{env:NAME}`.
+Any other variable can be read into a mount path or a transfer's paths with `{env:NAME}`.
 
 ### See Also
 
